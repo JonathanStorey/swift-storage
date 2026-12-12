@@ -18,7 +18,7 @@ public enum PublicStorageStatus: Sendable {
 }
 
 /// What a `@PublicStorage` property can hold: a list of every other account's contributions, or the account's own one.
-public protocol PublicStorageValue: DiffableByElement where Element: Codable {
+public protocol PublicStorageValue: DiffableByElement where Element: Codable & Sendable {
     /// What a `@PublicStorage` property holding this value gives as `$`.
     associatedtype Projection
 
@@ -26,13 +26,13 @@ public protocol PublicStorageValue: DiffableByElement where Element: Codable {
     @MainActor static func defaultStorage() -> PublicStorage<Self>
 }
 
-extension Array: PublicStorageValue where Element: Codable {
+extension Array: PublicStorageValue where Element: Codable & Sendable {
     public typealias Projection = PublicStorageStatus
 
     @MainActor public static func defaultStorage() -> PublicStorage<Self> { PublicStorage("") }
 }
 
-extension Optional: PublicStorageValue where Wrapped: Codable {
+extension Optional: PublicStorageValue where Wrapped: Codable & Sendable {
     public typealias Projection = Binding<Wrapped?>
 
     @MainActor public static func defaultStorage() -> PublicStorage<Self> { PublicStorage("") }
@@ -222,7 +222,7 @@ final class PublicStorageRegistry {
 
     private var sessions: [Key: Reference] = [:]
 
-    func sync<Element: Codable>(for cloud: PublicStorageCloud<Element>) -> PublicStorageSync<Element> {
+    func sync<Element: Codable & Sendable>(for cloud: PublicStorageCloud<Element>) -> PublicStorageSync<Element> {
         let key = Key(scope: cloud.storageKey, element: ObjectIdentifier(Element.self))
         if let current = sessions[key]?.value as? PublicStorageSync<Element> { return current }
         sessions = sessions.filter { $0.value.value != nil }

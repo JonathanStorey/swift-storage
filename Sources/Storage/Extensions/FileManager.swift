@@ -1,6 +1,10 @@
 public import Foundation
 import Observation
+import os
 import Synchronization
+
+/// Failures FileStorage can't report to its caller, since it writes in the background.
+let fileStorageLogger = Logger(subsystem: "Storage", category: "FileStorage")
 
 public extension FileManager {
 
@@ -237,7 +241,11 @@ extension FileManager {
 
         /// Writes the contents atomically under file coordination, or removes the file for `nil`.
         private func save(_ data: Data?) {
-            try? FileManager.default.write(data, to: url, presenter: self)
+            do {
+                try FileManager.default.write(data, to: url, presenter: self)
+            } catch {
+                fileStorageLogger.error("Writing \(self.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
         }
 
         /// Watches the file's folder, which sees a file replaced by an atomic write where watching the file itself would not, and reloads on every change.

@@ -4,10 +4,10 @@ import Observation
 import os
 
 @MainActor @Observable
-final class PublicStorageSync<Element: Codable> {
+final class PublicStorageSync<Element: Codable & Sendable> {
     typealias Entry = PublicStorageCloud<Element>.Entry
 
-    private struct Draft: Codable {
+    private struct Draft: Codable, Sendable {
         let revision: UUID
         let value: Element?
         /// When the value was edited.
@@ -17,8 +17,9 @@ final class PublicStorageSync<Element: Codable> {
         var base: Entry?
     }
 
-    /// The drafts of one collection, kept on disk until CloudKit confirms them.
-    private struct Outbox: Codable {
+    /// The drafts of one collection, kept on disk until CloudKit confirms them. Both shapes of a collection, the list
+    /// and the account's own contribution, share it, since they share this queue.
+    private struct Outbox: Codable, Sendable {
         /// The collection's key, so `PublicStorage.sendPending()` can find the collection at launch.
         let key: String
         /// Each account's draft, by its user record name.
@@ -50,7 +51,9 @@ final class PublicStorageSync<Element: Codable> {
     private var writeError: (any Error)?
     private var isOffline = false
     @ObservationIgnored private var isSending = false
-    private var outbox: Outbox
+    /// The drafts waiting to be sent, kept in the app's folder as `PublicStorage/<storage key>.json`. FileStorage tells
+    /// observers of each change itself.
+    @ObservationIgnored @FileStorage private var outbox: Outbox
     /// The account's own edit waiting to be sent: one made before the account was known, which is always the newer,
     /// or else the account's draft.
     private var draft: Draft? { outbox.unassigned ?? PublicStorageRegistry.shared.account.flatMap { outbox.drafts[$0] } }
@@ -64,13 +67,9 @@ final class PublicStorageSync<Element: Codable> {
 
     init(cloud: PublicStorageCloud<Element>) {
         self.cloud = cloud
-        outbox = Outbox(key: cloud.identity)
+        _outbox = FileStorage(wrappedValue: Outbox(key: cloud.identity), "\(Self.outboxes)/\(cloud.storageKey)")
         do {
             _ = try cloud.schema()
-            let file = try outboxFile()
-            if FileManager.default.fileExists(atPath: file.path) {
-                outbox = try JSONDecoder().decode(Outbox.self, from: Data(contentsOf: file))
-            }
         } catch {
             writeError = error
             logFailure(error, during: "Preparing public storage")
@@ -153,7 +152,6 @@ final class PublicStorageSync<Element: Codable> {
             retryCount = 0
             sendAfter = .now.addingTimeInterval(0.5)
             scheduleWrite()
-            try persist()
         } catch {
             writeError = error
             logFailure(error, during: "Queueing a contribution")
@@ -195,7 +193,6 @@ final class PublicStorageSync<Element: Codable> {
                 if let earlier = outbox.drafts[account] { unassigned.base = earlier.base }
                 outbox.drafts[account] = unassigned
                 outbox.unassigned = nil
-                try persist()
             }
             let revision = confirmedRevision
             var read: Entry? = nil
@@ -305,10 +302,6 @@ final class PublicStorageSync<Element: Codable> {
                 // A later edit made while this one was in flight now starts from what was just saved.
                 outbox.drafts[account]?.base = saved
             }
-            do { try persist() } catch {
-                writeError = error
-                logFailure(error, during: "Saving the local outbox")
-            }
         } catch {
             guard generation == accountGeneration, PublicStorageRegistry.shared.account == account else { return }
             logFailure(error, during: operation)
@@ -338,7 +331,8 @@ final class PublicStorageSync<Element: Codable> {
     /// one made offline in an earlier launch.
     static func pendingKeys() -> [String] {
         do {
-            let files: [URL] = try FileManager.default.contentsOfDirectory(at: outboxes, includingPropertiesForKeys: nil)
+            let folder: URL = FileManager.default.url(for: .app).appending(path: outboxes, directoryHint: .isDirectory)
+            let files: [URL] = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             return files.compactMap { file in
                 // A collection of another type may decode too, but its file is named for that type.
                 guard let outbox = try? JSONDecoder().decode(Outbox.self, from: Data(contentsOf: file)),
@@ -355,24 +349,8 @@ final class PublicStorageSync<Element: Codable> {
         }
     }
 
-    /// The folder holding every collection's outbox.
-    private static var outboxes: URL {
-        get throws {
-            try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-                .appending(path: "Storage/PublicStorage", directoryHint: .isDirectory)
-        }
-    }
-
-    /// The file keeping this collection's drafts.
-    func outboxFile() throws -> URL {
-        try Self.outboxes.appending(path: cloud.storageKey + ".json", directoryHint: .notDirectory)
-    }
-
-    private func persist() throws {
-        let file = try outboxFile()
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(outbox).write(to: file, options: .atomic)
-    }
+    /// The folder in the app's folder holding every collection's outbox, as `<storage key>.json`.
+    static var outboxes: String { "PublicStorage" }
 }
 
 private func observePublicStorageAccount(

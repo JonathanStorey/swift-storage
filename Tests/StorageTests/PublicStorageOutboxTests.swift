@@ -16,7 +16,9 @@ struct PublicStorageOutboxTests {
 
     /// Writes `json` as the outbox of the `Like` collection `key`, as an earlier launch left it, and returns its file.
     private func writeOutbox(_ json: String, key: String) throws -> URL {
-        let file: URL = try PublicStorageSync<Like>(cloud: PublicStorageCloud(identity: key)).outboxFile()
+        // Written before any FileStorage reads it, as an earlier launch would have.
+        let file: URL = FileManager.default.url(for: .app)
+            .appending(path: "\(PublicStorageSync<Like>.outboxes)/\(PublicStorageCloud<Like>(identity: key).storageKey).json")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(json.utf8).write(to: file)
         return file

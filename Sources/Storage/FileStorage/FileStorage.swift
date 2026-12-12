@@ -1,5 +1,6 @@
 public import Foundation
 public import SwiftUI
+import os
 import UniformTypeIdentifiers
 
 /// Reads and writes a value like `AppStorage`, kept in its own file inside the location in its own format when it is `FileRepresentable` and as JSON when it is only `Codable`, cached in memory, written in the background, and, in the locations another process or iCloud can change, reloaded when the file changes on disk.
@@ -72,7 +73,12 @@ public struct FileStorage<Value: Sendable>: Sendable {
         nonmutating set {
             let mirror: Mirror = Mirror(reflecting: newValue)
             guard mirror.displayStyle != .optional || !mirror.children.isEmpty else { return file.write(nil) }
-            file.write(try? encode(newValue))
+            do {
+                file.write(try encode(newValue))
+            } catch {
+                // Keeps the file as it was, since writing `nil` would remove it.
+                fileStorageLogger.error("Encoding \(Value.self, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
         }
     }
 

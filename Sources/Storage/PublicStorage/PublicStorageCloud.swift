@@ -244,6 +244,8 @@ struct PublicStorageCloud<Element: Codable> {
     }
 }
 
+extension PublicStorageCloud.Entry: Sendable where Element: Sendable {}
+
 let publicStorageLogger = Logger(subsystem: "Storage", category: "PublicStorage")
 
 extension CKRecord {

@@ -2,7 +2,7 @@
 
 `@PublicStorage` gives a SwiftUI view a collection from the public database of the app’s default CloudKit
 container, where each iCloud account has at most one contribution. Use a stable key, such as a post ID, to name a
-collection of a given model type. The property’s type picks what it reads, as `@Referenced` does: a list of every
+collection of a given model type, which must be `Codable` and `Sendable`. The property’s type picks what it reads, as `@Referenced` does: a list of every
 other account’s contributions, or the account’s own one.
 
 ## Use in a SwiftUI view
@@ -93,7 +93,8 @@ Your latest edit is sent after 500 ms without another edit. Transient failures r
 ## Sign-in and offline behavior
 
 - Public reads work without a signed-in iCloud account when the CloudKit schema grants public read access.
-- Every save or delete is applied locally and kept on disk at once, online or not. Pending changes survive closing
+- Every save or delete is applied locally and kept on disk at once, online or not, through `@FileStorage` in the
+  app’s folder as `PublicStorage/<digest>.json`. Pending changes survive closing
   the window or relaunching the app. PublicStorage remembers the iCloud account across launches, for every
   collection, and verifies the active account before uploading.
 - A save or delete made before PublicStorage has ever learned the account, such as in a first launch that never
