@@ -57,6 +57,21 @@ extension Note: FileRepresentable {
         #expect(try #require(storage.modified) > first)
     }
 
+    @Test func createdStaysThroughRewritesUntilTheFileIsRemoved() async throws {
+        let storage: FileStorage<String?> = FileStorage(UUID().uuidString, .caches)
+        #expect(storage.created == nil, "Nothing is stored yet.")
+        storage.wrappedValue = "Dune"
+        FileManager.CachedFile.flush()
+        let first: Date = try #require(storage.created)
+        try await Task.sleep(for: .milliseconds(50))
+        storage.wrappedValue = "Arrakis"
+        FileManager.CachedFile.flush()
+        #expect(storage.created == first, "A rewrite is a modification.")
+        storage.wrappedValue = nil
+        FileManager.CachedFile.flush()
+        #expect(storage.created == nil)
+    }
+
     @Test func cachesKeepTheValue() {
         let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
         storage.wrappedValue = "Dune"

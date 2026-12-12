@@ -95,6 +95,17 @@ public struct FileStorage<Value: Sendable>: Sendable {
         file.savedURL
     }
 
+    /// When the file was first written on this device, or `nil` before anything is stored. A rewrite keeps it, so it
+    /// moves only when the file is removed, by setting `nil`, and written again. In `.iCloud` and `.iCloudDrive` each
+    /// device's copy is its own file, so there it is when this device first had the file, and a restore from backup can
+    /// reset it anywhere. Keep a date that must travel with the value in the value itself.
+    public var created: Date? {
+        var url: URL = file.savedURL
+        // A URL remembers what it read, which a write since has changed.
+        url.removeAllCachedResourceValues()
+        return try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+    }
+
     /// When the file last changed on disk, or `nil` before anything is stored. A view that reads it updates once a new
     /// value reaches the disk, shortly after it is set, and when the file changes there.
     public var modified: Date? {
