@@ -30,6 +30,48 @@ extension Note: FileRepresentable {
     }
     #endif
 
+    @Test func urlNamesTheFileInItsLocation() {
+        let path: String = UUID().uuidString
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", "Settings/\(path)", .caches)
+        #expect(storage.url == FileManager.default.url(for: .caches).appending(path: "Settings/\(path).txt"))
+    }
+
+    @Test func readingTheURLIsToldWhenTheWriteReachesTheDisk() async {
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
+        await confirmation("The write reaching the disk tells what read the URL.") { saved in
+            withObservationTracking { _ = storage.url } onChange: { saved() }
+            storage.wrappedValue = "Dune"
+            FileManager.CachedFile.flush()
+        }
+    }
+
+    @Test func modifiedFollowsEachWriteToTheDisk() async throws {
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
+        #expect(storage.modified == nil, "Nothing is stored yet.")
+        storage.wrappedValue = "Dune"
+        FileManager.CachedFile.flush()
+        let first: Date = try #require(storage.modified)
+        try await Task.sleep(for: .milliseconds(50))
+        storage.wrappedValue = "Arrakis"
+        FileManager.CachedFile.flush()
+        #expect(try #require(storage.modified) > first)
+    }
+
+    @Test func createdStaysThroughRewritesUntilTheFileIsRemoved() async throws {
+        let storage: FileStorage<String?> = FileStorage(UUID().uuidString, .caches)
+        #expect(storage.created == nil, "Nothing is stored yet.")
+        storage.wrappedValue = "Dune"
+        FileManager.CachedFile.flush()
+        let first: Date = try #require(storage.created)
+        try await Task.sleep(for: .milliseconds(50))
+        storage.wrappedValue = "Arrakis"
+        FileManager.CachedFile.flush()
+        #expect(storage.created == first, "A rewrite is a modification.")
+        storage.wrappedValue = nil
+        FileManager.CachedFile.flush()
+        #expect(storage.created == nil)
+    }
+
     @Test func cachesKeepTheValue() {
         let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
         storage.wrappedValue = "Dune"

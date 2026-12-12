@@ -93,7 +93,8 @@ Your latest edit is sent after 500 ms without another edit. Transient failures r
 ## Sign-in and offline behavior
 
 - Public reads work without a signed-in iCloud account when the CloudKit schema grants public read access.
-- Every save or delete is applied locally and kept on disk at once, online or not. Pending changes survive closing
+- Every save or delete is applied locally and kept on disk at once, online or not, through `@FileStorage` in the
+  app’s folder as `PublicStorage/<digest>.json`. Pending changes survive closing
   the window or relaunching the app. PublicStorage remembers the iCloud account across launches, for every
   collection, and verifies the active account before uploading.
 - A save or delete made before PublicStorage has ever learned the account, such as in a first launch that never

@@ -1,5 +1,6 @@
 public import Foundation
 public import SwiftUI
+import os
 import UniformTypeIdentifiers
 
 /// Reads and writes a value like `AppStorage`, kept in its own file inside the location in its own format when it is `FileRepresentable` and as JSON when it is only `Codable`, cached in memory, written in the background, and, in the locations another process or iCloud can change, reloaded when the file changes on disk.
@@ -72,8 +73,46 @@ public struct FileStorage<Value: Sendable>: Sendable {
         nonmutating set {
             let mirror: Mirror = Mirror(reflecting: newValue)
             guard mirror.displayStyle != .optional || !mirror.children.isEmpty else { return file.write(nil) }
-            file.write(try? encode(newValue))
+            do {
+                file.write(try encode(newValue))
+            } catch {
+                // Keeps the file as it was, since writing `nil` would remove it.
+                fileStorageLogger.error("Encoding \(Value.self, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
         }
+    }
+
+    /// Where the file is kept, for what the value doesn't hold, such as when it was last changed:
+    ///
+    /// ```swift
+    /// let changed: Date? = try _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    /// ```
+    ///
+    /// A new value reaches the file in the background, shortly after it is set, and a view that reads `url` updates
+    /// again once it has, so what it shows of the file stays current. Rewriting the file keeps its creation date, so
+    /// only its modification date moves.
+    public var url: URL {
+        file.savedURL
+    }
+
+    /// When the file was first written on this device, or `nil` before anything is stored. A rewrite keeps it, so it
+    /// moves only when the file is removed, by setting `nil`, and written again. In `.iCloud` and `.iCloudDrive` each
+    /// device's copy is its own file, so there it is when this device first had the file, and a restore from backup can
+    /// reset it anywhere. Keep a date that must travel with the value in the value itself.
+    public var created: Date? {
+        var url: URL = file.savedURL
+        // A URL remembers what it read, which a write since has changed.
+        url.removeAllCachedResourceValues()
+        return try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
+    }
+
+    /// When the file last changed on disk, or `nil` before anything is stored. A view that reads it updates once a new
+    /// value reaches the disk, shortly after it is set, and when the file changes there.
+    public var modified: Date? {
+        var url: URL = file.savedURL
+        // A URL remembers what it read, which a write since has changed.
+        url.removeAllCachedResourceValues()
+        return try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     /// A binding to the value, for controls such as `TextField` and `Toggle`.

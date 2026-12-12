@@ -1,6 +1,10 @@
 public import Foundation
 import Observation
+import os
 import Synchronization
+
+/// Failures FileStorage can't report to its caller, since it writes in the background.
+let fileStorageLogger = Logger(subsystem: "Storage", category: "FileStorage")
 
 public extension FileManager {
 
@@ -94,7 +98,7 @@ extension FileManager {
         return true
     }
 
-    /// Writes the data to the URL atomically under file coordination, creating its folder, or removes the file for `nil` when there is one.
+    /// Writes the data to the URL atomically under file coordination, creating its folder, or removes the file for `nil` when there is one. Rewriting a file replaces it in place, so it keeps its creation date and attributes and only its modification date changes.
     func write(_ data: Data?, to url: URL, presenter: (any NSFilePresenter)? = nil) throws {
         var coordinationError: NSError?
         var result: Result<Void, any Error> = .success(())
@@ -104,8 +108,16 @@ extension FileManager {
                     guard fileExists(atPath: url.path(percentEncoded: false)) else { return }
                     return try removeItem(at: url)
                 }
-                try createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                guard fileExists(atPath: url.path(percentEncoded: false)) else {
+                    try createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    return try data.write(to: url, options: .atomic)
+                }
+                // An atomic write renames a new file over the old one, which would reset its creation date.
+                let folder: URL = try self.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+                defer { try? removeItem(at: folder) }
+                let replacement: URL = folder.appending(component: url.lastPathComponent)
+                try data.write(to: replacement)
+                _ = try replaceItemAt(url, withItemAt: replacement)
             }
         }
         if let coordinationError: NSError { throw coordinationError }
@@ -137,6 +149,7 @@ extension FileManager {
         private let queue: DispatchQueue = DispatchQueue(label: "Storage.CachedFile", qos: .utility)
         private let registrar: ObservationRegistrar = ObservationRegistrar()
         private let state: Mutex<Contents> = Mutex(Contents())
+        /// Where the file is kept.
         private let url: URL
         private let watcher: Mutex<(any DispatchSourceFileSystemObject)?> = Mutex(nil)
 
@@ -167,6 +180,13 @@ extension FileManager {
             }
         }
 
+        /// Where the file is kept, for reading what the disk holds, such as the file's dates, which observers are told
+        /// of each time a write reaches the disk or the file changes there.
+        var savedURL: URL {
+            registrar.access(self, keyPath: \.saved)
+            return url
+        }
+
         /// The queue that tells the file of changes made by other processes and by iCloud.
         var presentedItemOperationQueue: OperationQueue {
             .main
@@ -179,6 +199,10 @@ extension FileManager {
 
         /// A placeholder property that observers track in place of the contents.
         private var revision: Void { () }
+
+        /// A placeholder property that observers of the file on disk track, apart from `revision`, so a write reaching
+        /// the disk redraws only what reads the file's metadata.
+        private var saved: Void { () }
 
         /// Reloads the file after another process or iCloud changed it.
         func presentedItemDidChange() {
@@ -233,11 +257,17 @@ extension FileManager {
                     contents.isLoaded = true
                 }
             }
+            registrar.withMutation(of: self, keyPath: \.saved) {}
         }
 
         /// Writes the contents atomically under file coordination, or removes the file for `nil`.
         private func save(_ data: Data?) {
-            try? FileManager.default.write(data, to: url, presenter: self)
+            do {
+                try FileManager.default.write(data, to: url, presenter: self)
+                registrar.withMutation(of: self, keyPath: \.saved) {}
+            } catch {
+                fileStorageLogger.error("Writing \(self.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            }
         }
 
         /// Watches the file's folder, which sees a file replaced by an atomic write where watching the file itself would not, and reloads on every change.
