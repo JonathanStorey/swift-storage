@@ -29,7 +29,8 @@ struct NotesView: View {
 `$today` is a `Binding<String>` for controls such as `TextEditor`, `TextField` and `Toggle`. A view that reads the
 value updates through Observation whenever it changes, so no `DynamicProperty` or `@State` is needed.
 
-The value's type must be `Codable & Sendable`. A property can also be optional with no default, as `draft` is above.
+The value's type must be `Sendable`, and either `Codable` or `FileRepresentable`. A property can also be optional with
+no default, as `draft` is above.
 It is then `nil` until something is written, and setting it to `nil` removes the file.
 
 ## How a value is kept on disk
@@ -79,7 +80,7 @@ own format, conform it in an extension, which leaves the struct's memberwise ini
 import Storage
 import UniformTypeIdentifiers
 
-struct Note: Codable, Sendable {
+struct Note: Sendable {
     var text: String
 }
 
@@ -101,7 +102,9 @@ extension Note: FileRepresentable {
 
 A few rules apply to a conforming type:
 
-- It must still be `Codable & Sendable`, because `@FileStorage` requires that of every value.
+- It doesn't need to be `Codable`. A type that is both, such as `String`, is kept in its own format rather than as JSON.
+- It must be `Sendable`, because every `@FileStorage` for a file shares one cache of decoded values, which hands the
+  same value to every thread that reads it.
 - When `init(fileContents:)` throws, the property returns its default value, just as it does for a missing file.
 - When `fileContents()` throws, the file is removed and the property returns its default value. A JSON value that fails
   to encode is treated the same way.
