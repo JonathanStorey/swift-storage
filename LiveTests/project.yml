@@ -1,0 +1,33 @@
+# Regenerate SwiftRecordsLive.xcodeproj with XcodeGen after changing this file, and commit both.
+name: SwiftRecordsLive
+options:
+  deploymentTarget:
+    macOS: "26.0"
+packages:
+  swift-storage:
+    path: ..
+targets:
+  SwiftRecordsLive:
+    type: application
+    platform: macOS
+    sources: [Sources]
+    dependencies:
+      - package: swift-storage
+        product: Storage
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jonathanstorey.example.SwiftRecordsLive
+        DEVELOPMENT_TEAM: 8LB98M2F9C
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: SwiftRecordsLive.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        ENABLE_HARDENED_RUNTIME: YES
+schemes:
+  SwiftRecordsLive:
+    build:
+      targets:
+        SwiftRecordsLive: all
+    run:
+      config: Debug
