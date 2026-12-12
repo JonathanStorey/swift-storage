@@ -88,10 +88,11 @@ public struct FileStorage<Value: Sendable>: Sendable {
     /// let changed: Date? = try _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     /// ```
     ///
-    /// A new value reaches the file in the background, shortly after it is set. Rewriting the file keeps its creation
-    /// date, so only its modification date moves.
+    /// A new value reaches the file in the background, shortly after it is set, and a view that reads `url` updates
+    /// again once it has, so what it shows of the file stays current. Rewriting the file keeps its creation date, so
+    /// only its modification date moves.
     public var url: URL {
-        file.url
+        file.savedURL
     }
 
     /// A binding to the value, for controls such as `TextField` and `Toggle`.

@@ -61,7 +61,9 @@ modification date moves. The backing property's `url` gives the file for anythin
 let changed: Date? = try? _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
 ```
 
-A new value reaches the file in the background, shortly after it is set, so its dates follow a moment later.
+A new value reaches the file in the background, shortly after it is set. A view that reads `url` in its `body`
+updates again once the write reaches the disk, or the file changes there, so a "last saved" label stays current. A
+view that reads only the value is not updated again.
 
 ## FileRepresentable
 

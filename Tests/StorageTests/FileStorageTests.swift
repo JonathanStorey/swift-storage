@@ -36,6 +36,15 @@ extension Note: FileRepresentable {
         #expect(storage.url == FileManager.default.url(for: .caches).appending(path: "Settings/\(path).txt"))
     }
 
+    @Test func readingTheURLIsToldWhenTheWriteReachesTheDisk() async {
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
+        await confirmation("The write reaching the disk tells what read the URL.") { saved in
+            withObservationTracking { _ = storage.url } onChange: { saved() }
+            storage.wrappedValue = "Dune"
+            FileManager.CachedFile.flush()
+        }
+    }
+
     @Test func cachesKeepTheValue() {
         let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
         storage.wrappedValue = "Dune"

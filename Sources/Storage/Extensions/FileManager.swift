@@ -150,7 +150,7 @@ extension FileManager {
         private let registrar: ObservationRegistrar = ObservationRegistrar()
         private let state: Mutex<Contents> = Mutex(Contents())
         /// Where the file is kept.
-        let url: URL
+        private let url: URL
         private let watcher: Mutex<(any DispatchSourceFileSystemObject)?> = Mutex(nil)
 
         /// Creates the file at the URL, watching its folder when asked and, in iCloud Drive, presenting it, and moving in the local copy kept while iCloud was unavailable.
@@ -180,6 +180,13 @@ extension FileManager {
             }
         }
 
+        /// Where the file is kept, for reading what the disk holds, such as the file's dates, which observers are told
+        /// of each time a write reaches the disk or the file changes there.
+        var savedURL: URL {
+            registrar.access(self, keyPath: \.saved)
+            return url
+        }
+
         /// The queue that tells the file of changes made by other processes and by iCloud.
         var presentedItemOperationQueue: OperationQueue {
             .main
@@ -192,6 +199,10 @@ extension FileManager {
 
         /// A placeholder property that observers track in place of the contents.
         private var revision: Void { () }
+
+        /// A placeholder property that observers of the file on disk track, apart from `revision`, so a write reaching
+        /// the disk redraws only what reads the file's metadata.
+        private var saved: Void { () }
 
         /// Reloads the file after another process or iCloud changed it.
         func presentedItemDidChange() {
@@ -246,12 +257,14 @@ extension FileManager {
                     contents.isLoaded = true
                 }
             }
+            registrar.withMutation(of: self, keyPath: \.saved) {}
         }
 
         /// Writes the contents atomically under file coordination, or removes the file for `nil`.
         private func save(_ data: Data?) {
             do {
                 try FileManager.default.write(data, to: url, presenter: self)
+                registrar.withMutation(of: self, keyPath: \.saved) {}
             } catch {
                 fileStorageLogger.error("Writing \(self.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
