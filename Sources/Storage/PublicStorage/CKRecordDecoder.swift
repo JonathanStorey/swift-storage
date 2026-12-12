@@ -1,6 +1,6 @@
-public import CloudKit
-public import Foundation
-public import Versioning
+import CloudKit
+import Foundation
+import Versioning
 
 /// Decodes a CloudKit record as the JSON object `CKRecordEncoder` wrote it from, the way `JSONDecoder` decodes a value
 /// from JSON.
@@ -15,13 +15,13 @@ public import Versioning
 /// The schema settles what a field cannot say for itself: an `Int64` `0` or `1` under `boolean` reads as `false` or
 /// `true`, and a `String` under `number(format: .decimal)` reads as its exact number. Nothing else is checked against
 /// the schema, so a field of another type, such as another version's, is read as it is. System fields are not read.
-public struct CKRecordDecoder: Sendable {
-    public init() {}
+struct CKRecordDecoder: Sendable {
+    init() {}
 
     /// The JSON object `record`'s fields hold, with sorted keys, so equal records decode to equal bytes.
     ///
     /// - Throws: `DecodingError.dataCorrupted` when the record's `json` field is not a JSON object.
-    public func decode(_ record: CKRecord, schema: JSONSchema) throws -> Data {
+    func decode(_ record: CKRecord, schema: JSONSchema) throws -> Data {
         var object: [String: JSONRepresentation] = [:]
         if let field = record.object(forKey: "json") {
             guard let text = field as? String,
@@ -51,7 +51,7 @@ extension CKRecordDecoder {
     ///
     /// - Throws: `DecodingError.typeMismatch` when the record's type is not `T`'s name, and whatever `JSONDecoder`
     ///   throws.
-    public func decode<T: Codable>(_ type: T.Type, from record: CKRecord) throws -> T {
+    func decode<T: Codable>(_ type: T.Type, from record: CKRecord) throws -> T {
         let schema = try JSONSchema(for: T.self)
         guard record.recordType == schema.title else {
             throw DecodingError.typeMismatch(T.self, DecodingError.Context(codingPath: [], debugDescription: "The record is a \(record.recordType), not a \(T.self)."))

@@ -1,6 +1,6 @@
-public import CloudKit
-public import Foundation
-public import Versioning
+import CloudKit
+import Foundation
+import Versioning
 
 /// Encodes a JSON object as a CloudKit record whose fields are the object's own top-level keys, the way `JSONEncoder`
 /// encodes a value as JSON.
@@ -32,9 +32,9 @@ public import Versioning
 /// A record name must be ASCII, from 1 to 255 characters, and not start with an underscore, and a zone name must be
 /// ASCII and from 1 to 255 characters. A record named otherwise stops a debug build, since only a change to the app
 /// can fix it, and otherwise throws, so the value stays where it is and never reaches CloudKit.
-public struct CKRecordEncoder: Sendable {
+struct CKRecordEncoder: Sendable {
     /// How a `Date`, a number whose schema format is `.date`, is written.
-    public enum DateEncodingStrategy: Sendable {
+    enum DateEncodingStrategy: Sendable {
         /// As `JSONEncoder` writes it by default: a `Double` of seconds since 2001-01-01, so it round-trips exactly.
         case deferredToDate
         /// As a CloudKit Date/Time field, which CloudKit can sort and query. CloudKit keeps it to the millisecond.
@@ -42,7 +42,7 @@ public struct CKRecordEncoder: Sendable {
     }
 
     /// How a `Decimal`, a number whose schema format is `.decimal`, is written. CloudKit has no decimal type.
-    public enum DecimalEncodingStrategy: Sendable {
+    enum DecimalEncodingStrategy: Sendable {
         /// As a `String` of its exact text, such as `0.1`, so it round-trips exactly. CloudKit compares it as text.
         case string
         /// As a `Double`, which CloudKit can sort and query, rounded to about 15 significant digits.
@@ -50,18 +50,18 @@ public struct CKRecordEncoder: Sendable {
     }
 
     /// How a `Date` is written. The default, `.deferredToDate`, round-trips exactly.
-    public var dateEncodingStrategy: DateEncodingStrategy = .deferredToDate
+    var dateEncodingStrategy: DateEncodingStrategy = .deferredToDate
     /// How a `Decimal` is written. The default, `.string`, round-trips exactly.
-    public var decimalEncodingStrategy: DecimalEncodingStrategy = .string
+    var decimalEncodingStrategy: DecimalEncodingStrategy = .string
 
-    public init() {}
+    init() {}
 
     /// A new record of `recordType` named `recordID`, with the fields of the JSON object `json`, which CloudKit
     /// creates when it is saved.
     ///
     /// - Throws: `DecodingError` when `json` is not valid JSON, and `EncodingError.invalidValue` when it is not an
     ///   object.
-    public func encode(_ json: Data, recordType: CKRecord.RecordType, recordID: CKRecord.ID, schema: JSONSchema) throws -> CKRecord {
+    func encode(_ json: Data, recordType: CKRecord.RecordType, recordID: CKRecord.ID, schema: JSONSchema) throws -> CKRecord {
         try encode(json, into: CKRecord(recordType: recordType, recordID: recordID), schema: schema)
     }
 
@@ -74,7 +74,7 @@ public struct CKRecordEncoder: Sendable {
     ///
     /// - Throws: `DecodingError` when `json` is not valid JSON, and `EncodingError.invalidValue` when it is not an
     ///   object.
-    public func encode(_ json: Data, systemFields: CKRecord.SystemFields, schema: JSONSchema) throws -> CKRecord {
+    func encode(_ json: Data, systemFields: CKRecord.SystemFields, schema: JSONSchema) throws -> CKRecord {
         try encode(json, into: CKRecord(systemFields: systemFields), schema: schema, clearing: true)
     }
 }
@@ -84,7 +84,7 @@ extension CKRecordEncoder {
     ///
     /// - Throws: `DecodingError` when `T` has no schema, and `EncodingError.invalidValue` when `T` is not a named
     ///   type that encodes as an object.
-    public func encode<T: Codable>(_ value: T, recordID: CKRecord.ID) throws -> CKRecord {
+    func encode<T: Codable>(_ value: T, recordID: CKRecord.ID) throws -> CKRecord {
         let schema = try JSONSchema(for: T.self)
         return try encode(JSONEncoder().encode(value), recordType: schema.recordType(of: value), recordID: recordID, schema: schema)
     }
@@ -94,7 +94,7 @@ extension CKRecordEncoder {
     ///
     /// - Throws: `DecodingError` when `T` has no schema, and `EncodingError.invalidValue` when `T` is not a named
     ///   type that encodes as an object.
-    public func encode<T: Codable & Identifiable>(_ value: T, in zoneID: CKRecordZone.ID = CKRecordZone.default().zoneID) throws -> CKRecord where T.ID: Encodable {
+    func encode<T: Codable & Identifiable>(_ value: T, in zoneID: CKRecordZone.ID = CKRecordZone.default().zoneID) throws -> CKRecord where T.ID: Encodable {
         let schema = try JSONSchema(for: T.self)
         let recordType = try schema.recordType(of: value)
         let recordID = try CKRecord.ID(type: recordType, id: value.id, zoneID: zoneID)
@@ -105,7 +105,7 @@ extension CKRecordEncoder {
     ///
     /// - Throws: `DecodingError` when `T` has no schema, and `EncodingError.invalidValue` when the record's type is
     ///   not `T`'s name.
-    public func encode<T: Codable>(_ value: T, systemFields: CKRecord.SystemFields) throws -> CKRecord {
+    func encode<T: Codable>(_ value: T, systemFields: CKRecord.SystemFields) throws -> CKRecord {
         let schema = try JSONSchema(for: T.self)
         let record = try encode(JSONEncoder().encode(value), systemFields: systemFields, schema: schema)
         guard record.recordType == schema.title else {
