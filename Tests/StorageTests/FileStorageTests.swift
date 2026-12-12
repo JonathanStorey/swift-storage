@@ -2,7 +2,25 @@ import Foundation
 import Observation
 import SwiftUI
 import Testing
+import UniformTypeIdentifiers
 @testable import Storage
+
+/// A type that is `FileRepresentable` but not `Codable`, kept as plain text.
+private struct Note: Equatable, Sendable {
+    var text: String
+}
+
+extension Note: FileRepresentable {
+    static var contentType: UTType { .plainText }
+
+    init(fileContents: Data) throws {
+        self.init(text: try String(fileContents: fileContents))
+    }
+
+    func fileContents() -> Data {
+        text.fileContents()
+    }
+}
 
 @Suite struct FileStorageTests {
 
@@ -91,6 +109,15 @@ import Testing
         storage.wrappedValue = "# Dune"
         FileManager.CachedFile.flush()
         #expect((try? Data(contentsOf: URL.temporaryDirectory.appending(path: path))) == Data("# Dune".utf8))
+    }
+
+    @Test func wrappedValueKeepsAFileRepresentableTypeThatIsNotCodable() {
+        let path: String = UUID().uuidString
+        let storage: FileStorage<Note?> = FileStorage(path, .temp)
+        storage.wrappedValue = Note(text: "Dune")
+        FileManager.CachedFile.flush()
+        #expect((try? String(contentsOf: URL.temporaryDirectory.appending(path: "\(path).txt"), encoding: .utf8)) == "Dune")
+        #expect(storage.wrappedValue == Note(text: "Dune"))
     }
 
     @Test func wrappedValueKeepsDataAsIs() {

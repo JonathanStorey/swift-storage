@@ -2,36 +2,64 @@ public import Foundation
 public import SwiftUI
 import UniformTypeIdentifiers
 
-/// Reads and writes a value like `AppStorage`, kept in its own file inside the location in its own format when it is `FileRepresentable` and as JSON otherwise, cached in memory, written in the background, and, in the locations another process or iCloud can change, reloaded when the file changes on disk.
+/// Reads and writes a value like `AppStorage`, kept in its own file inside the location in its own format when it is `FileRepresentable` and as JSON when it is only `Codable`, cached in memory, written in the background, and, in the locations another process or iCloud can change, reloaded when the file changes on disk.
 ///
 /// ```swift
 /// @FileStorage("Settings/theme") private var theme: String = "Light"   // Settings/theme.txt in the app's folder
 /// @FileStorage("draft", .iCloud) private var draft: Draft?              // draft.json in iCloud, nil until written
 /// ```
+///
+/// `Value` must be `Sendable` because every wrapper for a file shares one cache of decoded values, which hands the same value to every thread that reads it.
 @propertyWrapper
-public struct FileStorage<Value: Codable & Sendable>: Sendable {
+public struct FileStorage<Value: Sendable>: Sendable {
 
     /// The folder a file is kept in.
     public typealias Location = FileManager.Location
 
+    private let decode: @Sendable (Data) throws -> Value
     private let defaultValue: Value
+    private let encode: @Sendable (Value) throws -> Data
     private let file: FileManager.CachedFile
-    private let isRepresentable: Bool
 
-    /// Creates storage for the path that returns the default value until something is stored, where a path without an extension, such as "Settings/theme", gets the preferred extension of the `FileRepresentable` type's content type or ".json", stopping on a path that could leave the location, and stopping debug builds on a path without an extension when the content type has none.
-    public init(wrappedValue: Value, _ path: String, _ location: Location = .app) {
+    /// Creates storage for the path in the format the coders give, where a path without an extension gets the default extension, stopping on a path that could leave the location, and stopping debug builds on a path without an extension when there is no default one.
+    private init(wrappedValue: Value, path: String, location: Location, defaultExtension: String?, decode: @escaping @Sendable (Data) throws -> Value, encode: @escaping @Sendable (Value) throws -> Data) {
         let violation: String? = path.pathViolation
         precondition(violation == nil, violation ?? "")
-        let representable: (any FileRepresentable.Type)? = Value.self as? any FileRepresentable.Type
-        let defaultExtension: String? = if let representable { representable.contentType.preferredFilenameExtension } else { "json" }
         if defaultExtension == nil, !path.hasPathExtension { assertionFailure("The FileStorage path \"\(path)\" needs an extension, since \(Value.self)'s content type has no preferred one.") }
+        self.decode = decode
         self.defaultValue = wrappedValue
+        self.encode = encode
         self.file = location.file(defaultExtension.map { path.withPathExtension($0) } ?? path)
-        self.isRepresentable = representable != nil
     }
 
-    /// Creates storage for the path that returns `nil` until something is stored.
-    public init(_ path: String, _ location: Location = .app) where Value: ExpressibleByNilLiteral {
+    /// Creates storage for the path, kept as JSON, that returns the default value until something is stored, where a path without an extension, such as "Settings/recent", gets ".json".
+    public init(wrappedValue: Value, _ path: String, _ location: Location = .app) where Value: Codable {
+        self.init(wrappedValue: wrappedValue, path: path, location: location, defaultExtension: "json", decode: { try JSONDecoder().decode(Value.self, from: $0) }, encode: { try JSONEncoder().encode($0) })
+    }
+
+    /// Creates storage for the path, kept in the type's own format, that returns the default value until something is stored, where a path without an extension, such as "Notes/today", gets the preferred extension of the type's content type, and debug builds stop when the content type has none.
+    public init(wrappedValue: Value, _ path: String, _ location: Location = .app) where Value: FileRepresentable {
+        self.init(wrappedValue: wrappedValue, path: path, location: location, defaultExtension: Value.contentType.preferredFilenameExtension, decode: { try Value(fileContents: $0) }, encode: { try $0.fileContents() })
+    }
+
+    /// Creates storage for a type that is both, such as `String`, kept in its own format rather than as JSON. Without this more specific overload, a call for such a type would be ambiguous.
+    public init(wrappedValue: Value, _ path: String, _ location: Location = .app) where Value: Codable & FileRepresentable {
+        // Calls the designated initializer directly, since `self.init(wrappedValue:_:_:)` would resolve back to this overload.
+        self.init(wrappedValue: wrappedValue, path: path, location: location, defaultExtension: Value.contentType.preferredFilenameExtension, decode: { try Value(fileContents: $0) }, encode: { try $0.fileContents() })
+    }
+
+    /// Creates storage for the path, kept as JSON, that returns `nil` until something is stored.
+    public init(_ path: String, _ location: Location = .app) where Value: Codable & ExpressibleByNilLiteral {
+        self.init(wrappedValue: nil, path, location)
+    }
+
+    /// Creates storage for the path, kept in the type's own format, that returns `nil` until something is stored.
+    public init(_ path: String, _ location: Location = .app) where Value: FileRepresentable & ExpressibleByNilLiteral {
+        self.init(wrappedValue: nil, path, location)
+    }
+
+    /// Creates storage for the path, kept in the type's own format rather than as JSON, that returns `nil` until something is stored.
+    public init(_ path: String, _ location: Location = .app) where Value: Codable & FileRepresentable & ExpressibleByNilLiteral {
         self.init(wrappedValue: nil, path, location)
     }
 
@@ -39,18 +67,12 @@ public struct FileStorage<Value: Codable & Sendable>: Sendable {
     public var wrappedValue: Value {
         get {
             guard let data: Data = file.contents else { return defaultValue }
-            let value: Value? = if isRepresentable {
-                DecodedValues.decode(data) { try (Value.self as? any FileRepresentable.Type)?.init(fileContents: $0) as? Value }
-            } else {
-                DecodedValues.decode(data) { try JSONDecoder().decode(Value.self, from: $0) }
-            }
-            return value ?? defaultValue
+            return DecodedValues.decode(data, with: decode) ?? defaultValue
         }
         nonmutating set {
             let mirror: Mirror = Mirror(reflecting: newValue)
             guard mirror.displayStyle != .optional || !mirror.children.isEmpty else { return file.write(nil) }
-            let contents: Data? = if isRepresentable { try? (newValue as? any FileRepresentable)?.fileContents() } else { try? JSONEncoder().encode(newValue) }
-            file.write(contents)
+            file.write(try? encode(newValue))
         }
     }
 
@@ -110,7 +132,7 @@ fileprivate enum DecodedValues {
     nonisolated(unsafe) private static let cache: NSCache<NSData, Box> = NSCache()
 
     /// The value the decoder makes from the data, taken from the cache when the same data was decoded as the same type before.
-    static func decode<V>(_ data: Data, with decoder: (Data) throws -> V?) -> V? {
+    static func decode<V>(_ data: Data, with decoder: (Data) throws -> V) -> V? {
         if let decoded: Box = cache.object(forKey: data as NSData), let value: V = decoded.value as? V { return value }
         guard let value: V = try? decoder(data) else { return nil }
         cache.setObject(Box(value), forKey: data as NSData)
