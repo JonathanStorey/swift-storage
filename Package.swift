@@ -1,4 +1,4 @@
-// swift-tools-version: 6.3
+// swift-tools-version: 6.2
 
 import PackageDescription
 
@@ -19,7 +19,7 @@ let swiftSettings: [SwiftSetting] = [
 
 let package = Package(
     name: "swift-storage",
-    // Minimums for `Synchronization.Mutex`; Swift Testing ships with the 6.0 toolchain.
+    // Minimums for `Synchronization.Mutex`. Tools 6.2 is required for `isolated deinit` and the upcoming features below.
     platforms: [.macOS(.v15), .iOS(.v18), .tvOS(.v18), .watchOS(.v11), .visionOS(.v2)],
     products: [
         .library(name: "Storage", targets: ["Storage"]),
