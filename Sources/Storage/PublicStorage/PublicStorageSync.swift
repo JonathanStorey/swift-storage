@@ -17,9 +17,15 @@ final class PublicStorageSync<Element: Codable> {
         var base: Entry?
     }
 
+    /// The drafts of one collection, kept on disk until CloudKit confirms them.
     private struct Outbox: Codable {
-        var account: String?
+        /// The collection's key, so `PublicStorage.sendPending()` can find the collection at launch.
+        let key: String
+        /// Each account's draft, by its user record name.
         var drafts: [String: Draft] = [:]
+        /// The latest edit made before any refresh learned the account, which the next refresh gives to the account it
+        /// learns.
+        var unassigned: Draft?
     }
 
     /// What a view keeps to show at once when its scene returns: the list it shows, or the account's own contribution
@@ -44,8 +50,10 @@ final class PublicStorageSync<Element: Codable> {
     private var writeError: (any Error)?
     private var isOffline = false
     @ObservationIgnored private var isSending = false
-    private var outbox = Outbox()
-    private var draft: Draft? { outbox.account.flatMap { outbox.drafts[$0] } }
+    private var outbox: Outbox
+    /// The account's own edit waiting to be sent: one made before the account was known, which is always the newer,
+    /// or else the account's draft.
+    private var draft: Draft? { outbox.unassigned ?? PublicStorageRegistry.shared.account.flatMap { outbox.drafts[$0] } }
     private var refreshTasks: [Query?: Task<Void, Never>] = [:]
     @ObservationIgnored private var wakeup: Task<Void, Never>?
     @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
@@ -56,6 +64,7 @@ final class PublicStorageSync<Element: Codable> {
 
     init(cloud: PublicStorageCloud<Element>) {
         self.cloud = cloud
+        outbox = Outbox(key: cloud.identity)
         do {
             _ = try cloud.schema()
             let file = try outboxFile()
@@ -123,26 +132,23 @@ final class PublicStorageSync<Element: Codable> {
         }
     }
 
-    /// Queues `value` as the account's contribution, or its deletion when `nil`. Before the first refresh has learned
-    /// the account, it waits for that refresh, and fails with `notAuthenticated` only when no one is signed in.
+    /// Queues `value` as the account's contribution, or its deletion when `nil`, and keeps it on disk at once. Before
+    /// any refresh has learned the account, such as in a launch that never reached the network, it waits unassigned,
+    /// and the first refresh that learns the account gives it to that account.
     func submit(_ value: Element?) {
         do {
             _ = try cloud.schema()
-            guard let account = outbox.account else {
-                Task {
-                    await refresh(nil)
-                    if outbox.account == nil {
-                        writeError = CKError(.notAuthenticated)
-                        logFailure(CKError(.notAuthenticated), during: "Queueing a contribution")
-                    } else {
-                        submit(value)
-                    }
-                }
-                return
-            }
+            let account: String? = PublicStorageRegistry.shared.account
             // A draft not yet sent keeps the base it started from, since the server has not seen it.
-            let base: Entry? = outbox.drafts[account].map(\.base) ?? own
-            outbox.drafts[account] = Draft(revision: UUID(), value: value, modified: .now, base: base)
+            let base: Entry? = account.flatMap { outbox.drafts[$0] }.map(\.base) ?? outbox.unassigned.map(\.base) ?? own
+            let edit = Draft(revision: UUID(), value: value, modified: .now, base: base)
+            if let account {
+                outbox.drafts[account] = edit
+                // This edit replaces one made before the account was known.
+                outbox.unassigned = nil
+            } else {
+                outbox.unassigned = edit
+            }
             writeError = nil
             retryCount = 0
             sendAfter = .now.addingTimeInterval(0.5)
@@ -177,16 +183,23 @@ final class PublicStorageSync<Element: Codable> {
     private func load(_ query: Query?, generation: Int) async {
         do {
             _ = try cloud.schema()
-            let account = try await currentAccount()
+            let account: String? = try await currentAccount()
             guard generation == accountGeneration else { return }
-            if account != outbox.account {
-                outbox.account = account
+            if account != PublicStorageRegistry.shared.account {
+                PublicStorageRegistry.shared.account = account
                 writeError = nil
+            }
+            // An edit made before the account was known is that account's newest, and starts from the base of any
+            // draft the account already had.
+            if let account, var unassigned = outbox.unassigned {
+                if let earlier = outbox.drafts[account] { unassigned.base = earlier.base }
+                outbox.drafts[account] = unassigned
+                outbox.unassigned = nil
                 try persist()
             }
             let revision = confirmedRevision
             var read: Entry? = nil
-            if let account = outbox.account { read = try await cloud.own(account: account, schema: cloud.schema()) }
+            if let account { read = try await cloud.own(account: account, schema: cloud.schema()) }
             guard generation == accountGeneration else { return }
             // A save confirmed meanwhile is newer than what this read.
             if revision == confirmedRevision {
@@ -194,7 +207,7 @@ final class PublicStorageSync<Element: Codable> {
                 isOwnKnown = true
             }
             if let query {
-                let others: [Entry] = try await cloud.others(account: outbox.account, query: query)
+                let others: [Entry] = try await cloud.others(account: account, query: query)
                 guard generation == accountGeneration else { return }
                 lists[query] = others
                 publicStorageLogger.debug("CloudKit refresh succeeded. Contributions: \(others.count, privacy: .public)")
@@ -206,9 +219,20 @@ final class PublicStorageSync<Element: Codable> {
             refreshErrors[query] = error
             if (error as? CKError)?.code == .networkUnavailable { isOffline = true }
             logFailure(error, during: "Refreshing from CloudKit")
+            if outbox.unassigned != nil {
+                // The account is still not known, so the edit waiting for it asks again later.
+                retryCount = min(retryCount + 1, 6)
+                sendAfter = .now.addingTimeInterval(Double(1 << retryCount))
+            }
         }
         if draft != nil, wakeup == nil {
-            scheduleWrite()
+            if PublicStorageRegistry.shared.account == nil, refreshErrors[query] == nil {
+                // No one is signed in, so the edit waits, still on disk, until an account change refreshes again.
+                writeError = CKError(.notAuthenticated)
+                logFailure(CKError(.notAuthenticated), during: "Queueing a contribution")
+            } else {
+                scheduleWrite()
+            }
         }
     }
 
@@ -217,14 +241,10 @@ final class PublicStorageSync<Element: Codable> {
         for task in refreshTasks.values { task.cancel() }
         wakeup?.cancel()
         wakeup = nil
-        outbox.account = nil
+        PublicStorageRegistry.shared.account = nil
         own = nil
         isOwnKnown = false
         writeError = nil
-        do { try persist() } catch {
-            writeError = error
-            logFailure(error, during: "Saving the local outbox")
-        }
         // Each list left out the old account's own contribution, and lists the new one's.
         let queries: [Query] = Array(lists.keys)
         refreshTasks = [:]
@@ -254,7 +274,12 @@ final class PublicStorageSync<Element: Codable> {
     }
 
     private func write() async {
-        guard !isSending, let account = outbox.account, let draft else { return }
+        // An edit made before the account was known waits for a refresh to learn it, which schedules the next try.
+        if outbox.unassigned != nil {
+            await refresh(nil)
+            return
+        }
+        guard !isSending, let account = PublicStorageRegistry.shared.account, let draft else { return }
         let generation = accountGeneration
         let operation = draft.value == nil ? "CloudKit delete" : "CloudKit save"
         isSending = true
@@ -267,7 +292,7 @@ final class PublicStorageSync<Element: Codable> {
         }
         do {
             let saved = try await cloud.send(draft.value, modified: draft.modified, base: draft.base, account: account)
-            guard generation == accountGeneration, outbox.account == account else { return }
+            guard generation == accountGeneration, PublicStorageRegistry.shared.account == account else { return }
             publicStorageLogger.debug("\(operation, privacy: .public) succeeded")
             own = saved
             isOwnKnown = true
@@ -285,7 +310,7 @@ final class PublicStorageSync<Element: Codable> {
                 logFailure(error, during: "Saving the local outbox")
             }
         } catch {
-            guard generation == accountGeneration, outbox.account == account else { return }
+            guard generation == accountGeneration, PublicStorageRegistry.shared.account == account else { return }
             logFailure(error, during: operation)
             let cloudError = error as? CKError
             isOffline = cloudError?.code == .networkUnavailable
@@ -309,10 +334,38 @@ final class PublicStorageSync<Element: Codable> {
         publicStorageLogger.error("\(operation, privacy: .public) failed with \(details.domain, privacy: .public) code \(details.code, privacy: .public)")
     }
 
-    private func outboxFile() throws -> URL {
-        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appending(path: "Storage/PublicStorage", directoryHint: .isDirectory)
-            .appending(path: cloud.storageKey + ".json", directoryHint: .notDirectory)
+    /// The key of each collection of `Element` with an edit still waiting on this device, in any account, such as
+    /// one made offline in an earlier launch.
+    static func pendingKeys() -> [String] {
+        do {
+            let files: [URL] = try FileManager.default.contentsOfDirectory(at: outboxes, includingPropertiesForKeys: nil)
+            return files.compactMap { file in
+                // A collection of another type may decode too, but its file is named for that type.
+                guard let outbox = try? JSONDecoder().decode(Outbox.self, from: Data(contentsOf: file)),
+                      file.lastPathComponent == PublicStorageCloud<Element>(identity: outbox.key).storageKey + ".json",
+                      outbox.unassigned != nil || !outbox.drafts.isEmpty
+                else { return nil }
+                return outbox.key
+            }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            publicStorageLogger.error("Listing waiting edits failed: \(String(describing: error), privacy: .public)")
+            return []
+        }
+    }
+
+    /// The folder holding every collection's outbox.
+    private static var outboxes: URL {
+        get throws {
+            try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                .appending(path: "Storage/PublicStorage", directoryHint: .isDirectory)
+        }
+    }
+
+    /// The file keeping this collection's drafts.
+    func outboxFile() throws -> URL {
+        try Self.outboxes.appending(path: cloud.storageKey + ".json", directoryHint: .notDirectory)
     }
 
     private func persist() throws {

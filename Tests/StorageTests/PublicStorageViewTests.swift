@@ -30,5 +30,7 @@ private struct PostLikes: View {
 struct PublicStorageViewTests {
     @Test @MainActor func aViewNeedsNoArgumentsForItsProperties() {
         _ = PostLikes()
+        // What an app calls at launch, named here only, since calling it would reach CloudKit.
+        _ = PublicStorage<Like?>.sendPending
     }
 }

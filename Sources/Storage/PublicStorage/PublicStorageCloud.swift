@@ -148,6 +148,8 @@ struct PublicStorageCloud<Element: Codable> {
     ///   out under another account, which could then claim `account`'s name.
     func send(_ value: Element?, modified: Date, base: Entry?, account: String) async throws -> Entry? {
         let id = CKRecord.ID(recordName: name(for: account))
+        // A base read under another account, such as one shown before the account was known, is not this record's.
+        let base: Entry? = base?.name == id.recordName ? base : nil
         guard try await cloudContainer.userRecordID().recordName == account else { throw CKError(.notAuthenticated) }
         try Task.checkCancellation()
         guard var value else {
