@@ -7,9 +7,7 @@ public import Versioning
 public enum PublicStorageStatus: Sendable {
     /// Nothing is pending and the last refresh succeeded.
     case synced
-    /// A refresh is under way.
-    case loading
-    /// The account's own edit is waiting to be sent, in flight, or scheduled for another attempt.
+    /// The account's own edit is waiting to be sent, in flight, or scheduled for another attempt, or a refresh is under way.
     case syncing
     /// The account's own edit is waiting for a network connection.
     case offline
