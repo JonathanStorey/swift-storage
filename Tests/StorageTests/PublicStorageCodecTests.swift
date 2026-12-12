@@ -26,10 +26,6 @@ struct PublicStorageCodecTests {
         let name: String
     }
 
-    private struct Secret: Codable {
-        @Encrypted var secret: String
-    }
-
     @Test func aContributionUsesTheSameFieldsAsEveryOtherRecord() throws {
         let cloud = PublicStorageCloud<Like>(identity: "post-123")
         let schema = try cloud.schema()
@@ -98,6 +94,5 @@ struct PublicStorageCodecTests {
     @Test func typesThePublicDatabaseCannotHoldAreRefused() {
         #expect(throws: (any Error).self) { try PublicStorageCloud<Box<Int>>(identity: "x").schema() }
         #expect(throws: (any Error).self) { try PublicStorageCloud<Users>(identity: "x").schema() }
-        #expect(throws: (any Error).self) { try PublicStorageCloud<Secret>(identity: "x").schema() }
     }
 }

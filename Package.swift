@@ -25,7 +25,7 @@ let package = Package(
         .library(name: "Storage", targets: ["Storage"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/JonathanStorey/swift-versioning", from: "0.6.0"),
+        .package(url: "https://github.com/JonathanStorey/swift-versioning", branch: "main"),
     ],
     targets: [
         .target(
