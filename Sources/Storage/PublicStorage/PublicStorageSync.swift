@@ -4,10 +4,10 @@ import Observation
 import os
 
 @MainActor @Observable
-final class PublicStorageSync<Element: Codable & Sendable> {
+final class PublicStorageSync<Element: Codable> {
     typealias Entry = PublicStorageCloud<Element>.Entry
 
-    private struct Draft: Codable, Sendable {
+    private struct Draft: Codable {
         let revision: UUID
         let value: Element?
         /// When the value was edited.
@@ -19,7 +19,10 @@ final class PublicStorageSync<Element: Codable & Sendable> {
 
     /// The drafts of one collection, kept on disk until CloudKit confirms them. Both shapes of a collection, the list
     /// and the account's own contribution, share it, since they share this queue.
-    private struct Outbox: Codable, Sendable {
+    ///
+    /// It is `@unchecked Sendable` for `FileStorage`, whose cache could hand one decoded value to two threads. Only
+    /// this main-actor class reads and writes its file, so it never leaves the main actor.
+    private struct Outbox: Codable, @unchecked Sendable {
         /// The collection's key, so `PublicStorage.sendPending()` can find the collection at launch.
         let key: String
         /// Each account's draft, by its user record name.

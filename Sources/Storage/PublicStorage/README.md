@@ -2,7 +2,7 @@
 
 `@PublicStorage` gives a SwiftUI view a collection from the public database of the app’s default CloudKit
 container, where each iCloud account has at most one contribution. Use a stable key, such as a post ID, to name a
-collection of a given model type, which must be `Codable` and `Sendable`. The property’s type picks what it reads, as `@Referenced` does: a list of every
+collection of a given model type. The property’s type picks what it reads, as `@Referenced` does: a list of every
 other account’s contributions, or the account’s own one.
 
 ## Use in a SwiftUI view
