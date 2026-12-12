@@ -93,16 +93,39 @@ Your latest edit is sent after 500 ms without another edit. Transient failures r
 ## Sign-in and offline behavior
 
 - Public reads work without a signed-in iCloud account when the CloudKit schema grants public read access.
-  A save or delete made before the first refresh has learned the account waits for that refresh. It produces
-  `.error` with CloudKit’s `notAuthenticated` error only when no one is signed in, and the visible list stays as
-  it was.
-- After PublicStorage knows the account, an offline save or delete is applied locally and persisted to an
-  account-scoped file. Pending changes survive closing the window or relaunching the app. PublicStorage verifies
-  the active iCloud account before uploading them. An account switch keeps the previous account’s drafts queued
-  under that original account.
+- Every save or delete is applied locally and kept on disk at once, online or not. Pending changes survive closing
+  the window or relaunching the app. PublicStorage remembers the iCloud account across launches, for every
+  collection, and verifies the active account before uploading.
+- A save or delete made before PublicStorage has ever learned the account, such as in a first launch that never
+  reaches the network, waits unassigned and goes to the account the first successful refresh learns. Only when that
+  refresh finds no one signed in does it produce `.error` with CloudKit’s `notAuthenticated` error. The edit stays
+  queued until someone signs in.
+- An account switch keeps the previous account’s drafts queued under that original account.
 - A small `SceneStorage` snapshot restores what each property showed for a returning scene. Windows showing the same
   collection share the live collection and write queue while the app is running. A fresh window opened offline
   can show previously confirmed records when a scene snapshot or live collection is available.
+
+## Sending waiting edits at launch
+
+A waiting edit is sent while a view shows its collection. To send the ones left from an earlier launch, such as three
+posts liked offline, without reopening each post, call `sendPending()` for each contribution type once at launch:
+
+```swift
+@main
+struct LikesApp: App {
+    init() {
+        PublicStorage<Like?>.sendPending()
+    }
+
+    var body: some Scene {
+        WindowGroup { ContentView() }
+    }
+}
+```
+
+It finds every collection of that type with an edit waiting on this device and sends each in the background,
+retrying until CloudKit confirms it. `PublicStorage<[Like]>.sendPending()` does the same, since both shapes share one
+queue.
 
 ## CloudKit setup
 

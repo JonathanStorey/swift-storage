@@ -89,6 +89,21 @@ public struct PublicStorage<Value: PublicStorageValue>: DynamicProperty {
         Self.keep(sync, query, in: $data)
     }
 
+    /// Sends the account's own edits to every collection of `Value.Element` still waiting on this device, such as likes
+    /// made offline in an earlier launch. Call it once at launch, as `PublicStorage<Like?>.sendPending()`, since a
+    /// waiting edit otherwise goes out only once a view shows its collection again. Each is sent, or retried until
+    /// it is, in the background.
+    public static func sendPending() {
+        for key in PublicStorageSync<Value.Element>.pendingKeys() {
+            let sync: PublicStorageSync<Value.Element> = PublicStorageRegistry.shared.sync(for: PublicStorageCloud(identity: key))
+            // The refresh learns the account and schedules the write, which holds the queue until CloudKit confirms it.
+            Task {
+                sync.restore(Data(), for: nil)
+                await sync.refresh(nil)
+            }
+        }
+    }
+
     /// The type's default collection, as a list or the account's own contribution by the property's type. It lets a
     /// property be written with no arguments at all, so a view's initializer never needs it.
     public init() {
@@ -182,10 +197,18 @@ public struct PublicStorage<Value: PublicStorageValue>: DynamicProperty {
     }
 }
 
-/// Multiple windows showing the same collection share one write queue.
+/// Multiple windows showing the same collection share one write queue, and every collection shares the account.
 @MainActor
-private final class PublicStorageRegistry {
+final class PublicStorageRegistry {
     static let shared = PublicStorageRegistry()
+
+    /// The signed-in account's user record name, as the last refresh learned it, kept across launches so an edit made
+    /// offline goes to the account at once. `nil` until a refresh learns it, and while no one is signed in.
+    var account: String? = UserDefaults.standard.string(forKey: PublicStorageRegistry.accountKey) {
+        didSet { UserDefaults.standard.set(account, forKey: PublicStorageRegistry.accountKey) }
+    }
+
+    private static let accountKey = "Storage.PublicStorage.account"
 
     private struct Key: Hashable {
         let scope: String
