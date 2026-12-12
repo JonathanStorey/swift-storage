@@ -53,17 +53,21 @@ When the file is missing, or its contents can't be decoded as the value's type, 
 (or `nil`). Decoded values are cached by their file contents, so reading an unchanged file again skips the decoder.
 
 Each new value replaces the file in place, still atomically, so the file keeps its creation date and only its
-modification date moves. The backing property's `url` gives the file for anything the value doesn't hold:
+modification date moves. The backing property's `modified` gives when the file last changed, and its `url` gives the
+file for anything else the value doesn't hold:
 
 ```swift
 @FileStorage("Settings/theme") private var theme: String = "Light"
 
-let changed: Date? = try? _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+if let saved = _theme.modified {
+    Text("Saved \(saved, style: .relative) ago")
+}
+let created: Date? = try? _theme.url.resourceValues(forKeys: [.creationDateKey]).creationDate
 ```
 
-A new value reaches the file in the background, shortly after it is set. A view that reads `url` in its `body`
-updates again once the write reaches the disk, or the file changes there, so a "last saved" label stays current. A
-view that reads only the value is not updated again.
+A new value reaches the file in the background, shortly after it is set. A view that reads `modified` or `url` in its
+`body` updates again once the write reaches the disk, or the file changes there, so a "last saved" label stays
+current. A view that reads only the value is not updated again.
 
 ## FileRepresentable
 

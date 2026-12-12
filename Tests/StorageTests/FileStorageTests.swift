@@ -45,6 +45,18 @@ extension Note: FileRepresentable {
         }
     }
 
+    @Test func modifiedFollowsEachWriteToTheDisk() async throws {
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
+        #expect(storage.modified == nil, "Nothing is stored yet.")
+        storage.wrappedValue = "Dune"
+        FileManager.CachedFile.flush()
+        let first: Date = try #require(storage.modified)
+        try await Task.sleep(for: .milliseconds(50))
+        storage.wrappedValue = "Arrakis"
+        FileManager.CachedFile.flush()
+        #expect(try #require(storage.modified) > first)
+    }
+
     @Test func cachesKeepTheValue() {
         let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
         storage.wrappedValue = "Dune"

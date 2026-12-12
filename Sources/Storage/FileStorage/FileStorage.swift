@@ -95,6 +95,15 @@ public struct FileStorage<Value: Sendable>: Sendable {
         file.savedURL
     }
 
+    /// When the file last changed on disk, or `nil` before anything is stored. A view that reads it updates once a new
+    /// value reaches the disk, shortly after it is set, and when the file changes there.
+    public var modified: Date? {
+        var url: URL = file.savedURL
+        // A URL remembers what it read, which a write since has changed.
+        url.removeAllCachedResourceValues()
+        return try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
     /// A binding to the value, for controls such as `TextField` and `Toggle`.
     public var projectedValue: Binding<Value> {
         Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
