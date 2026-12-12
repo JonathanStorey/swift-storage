@@ -98,7 +98,7 @@ extension FileManager {
         return true
     }
 
-    /// Writes the data to the URL atomically under file coordination, creating its folder, or removes the file for `nil` when there is one.
+    /// Writes the data to the URL atomically under file coordination, creating its folder, or removes the file for `nil` when there is one. Rewriting a file replaces it in place, so it keeps its creation date and attributes and only its modification date changes.
     func write(_ data: Data?, to url: URL, presenter: (any NSFilePresenter)? = nil) throws {
         var coordinationError: NSError?
         var result: Result<Void, any Error> = .success(())
@@ -108,8 +108,16 @@ extension FileManager {
                     guard fileExists(atPath: url.path(percentEncoded: false)) else { return }
                     return try removeItem(at: url)
                 }
-                try createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                guard fileExists(atPath: url.path(percentEncoded: false)) else {
+                    try createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    return try data.write(to: url, options: .atomic)
+                }
+                // An atomic write renames a new file over the old one, which would reset its creation date.
+                let folder: URL = try self.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+                defer { try? removeItem(at: folder) }
+                let replacement: URL = folder.appending(component: url.lastPathComponent)
+                try data.write(to: replacement)
+                _ = try replaceItemAt(url, withItemAt: replacement)
             }
         }
         if let coordinationError: NSError { throw coordinationError }
@@ -141,7 +149,8 @@ extension FileManager {
         private let queue: DispatchQueue = DispatchQueue(label: "Storage.CachedFile", qos: .utility)
         private let registrar: ObservationRegistrar = ObservationRegistrar()
         private let state: Mutex<Contents> = Mutex(Contents())
-        private let url: URL
+        /// Where the file is kept.
+        let url: URL
         private let watcher: Mutex<(any DispatchSourceFileSystemObject)?> = Mutex(nil)
 
         /// Creates the file at the URL, watching its folder when asked and, in iCloud Drive, presenting it, and moving in the local copy kept while iCloud was unavailable.

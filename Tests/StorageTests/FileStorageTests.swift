@@ -30,6 +30,12 @@ extension Note: FileRepresentable {
     }
     #endif
 
+    @Test func urlNamesTheFileInItsLocation() {
+        let path: String = UUID().uuidString
+        let storage: FileStorage<String> = FileStorage(wrappedValue: "", "Settings/\(path)", .caches)
+        #expect(storage.url == FileManager.default.url(for: .caches).appending(path: "Settings/\(path).txt"))
+    }
+
     @Test func cachesKeepTheValue() {
         let storage: FileStorage<String> = FileStorage(wrappedValue: "", UUID().uuidString, .caches)
         storage.wrappedValue = "Dune"

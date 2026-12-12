@@ -82,6 +82,18 @@ public struct FileStorage<Value: Sendable>: Sendable {
         }
     }
 
+    /// Where the file is kept, for what the value doesn't hold, such as when it was last changed:
+    ///
+    /// ```swift
+    /// let changed: Date? = try _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    /// ```
+    ///
+    /// A new value reaches the file in the background, shortly after it is set. Rewriting the file keeps its creation
+    /// date, so only its modification date moves.
+    public var url: URL {
+        file.url
+    }
+
     /// A binding to the value, for controls such as `TextField` and `Toggle`.
     public var projectedValue: Binding<Value> {
         Binding(get: { wrappedValue }, set: { wrappedValue = $0 })

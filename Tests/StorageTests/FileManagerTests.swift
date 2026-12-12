@@ -4,6 +4,19 @@ import Testing
 
 @Suite struct FileManagerTests {
 
+    @Test func rewritingAFileKeepsItsCreationDate() async throws {
+        let url: URL = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.write(Data("one".utf8), to: url)
+        let created: Date = try #require(URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.creationDateKey]).creationDate)
+        try await Task.sleep(for: .milliseconds(50))
+        try FileManager.default.write(Data("two".utf8), to: url)
+        let rewritten: URLResourceValues = try URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        #expect(rewritten.creationDate == created, "A rewrite is a modification, not a new file.")
+        #expect(try #require(rewritten.contentModificationDate) > created)
+        #expect(try Data(contentsOf: url) == Data("two".utf8))
+    }
+
     @Test func contentsReadsTheFile() throws {
         let url: URL = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
         try Data("Dune".utf8).write(to: url)

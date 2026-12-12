@@ -52,6 +52,17 @@ the image's bytes in `cover.png`, and `@FileStorage("README.md") var readme: Str
 When the file is missing, or its contents can't be decoded as the value's type, the property returns its default value
 (or `nil`). Decoded values are cached by their file contents, so reading an unchanged file again skips the decoder.
 
+Each new value replaces the file in place, still atomically, so the file keeps its creation date and only its
+modification date moves. The backing property's `url` gives the file for anything the value doesn't hold:
+
+```swift
+@FileStorage("Settings/theme") private var theme: String = "Light"
+
+let changed: Date? = try? _theme.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+```
+
+A new value reaches the file in the background, shortly after it is set, so its dates follow a moment later.
+
 ## FileRepresentable
 
 `FileRepresentable` is how a type tells `@FileStorage` to keep it in a format of its own instead of as JSON. Without it,
