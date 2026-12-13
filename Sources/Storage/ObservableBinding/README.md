@@ -64,6 +64,9 @@ Pass `cached: true` to call `get` only after a refresh, and keep what was read o
 when the refreshes report every change the wrapper doesn't make itself, since a missed change then leaves a stale
 value rather than a missed redraw. `UserStorage` caches, since its refresh sees every write in the process.
 
+Debug builds check that contract: a cached `Equatable` value is compared with `get` on every read, and an assertion
+stops the app when they differ, naming the type.
+
 Setting a value equal to the stored one still saves it, but doesn't tell readers, when the value is `Equatable`.
 
 ## When to use `DynamicProperty` instead

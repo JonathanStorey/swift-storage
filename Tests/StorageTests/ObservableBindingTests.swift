@@ -16,6 +16,9 @@ private final class Counter: NSObject {
 /// How many times the cached test's `get` ran.
 private let reads: Mutex<Int> = Mutex(0)
 
+/// A store that changes without telling anyone, for the stale cache test.
+private let silentStore: Mutex<Int> = Mutex(0)
+
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
@@ -55,6 +58,15 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         #expect(state.wrappedValue == 7)
         subject.send()
         #expect(state.wrappedValue == 2)
+    }
+
+    @Test func staleCacheStopsDebugBuilds() async {
+        await #expect(processExitsWith: .failure) {
+            let state: ObservableBinding<Int> = ObservableBinding(get: { silentStore.withLock { $0 } }, set: { _ in }, cached: true)
+            _ = state.wrappedValue
+            silentStore.withLock { $0 = 1 }
+            _ = state.wrappedValue
+        }
     }
 
     @Test func refreshOnPublisher() async {

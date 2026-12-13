@@ -63,7 +63,8 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// `Sendable`.
     ///
     /// When `cached`, it calls `get` only after a refresh, and keeps what it read or was set in between, which is
-    /// correct only when its refreshes report every change the wrapper doesn't make itself.
+    /// correct only when its refreshes report every change the wrapper doesn't make itself. Debug builds still call
+    /// `get` on every read of an `Equatable` value, and stop when it differs from the cache.
     public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
                 transaction: (@MainActor @Sendable () -> Transaction)?, cached: Bool = false) {
         self.load = get
@@ -115,7 +116,15 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     private var current: Value {
         guard let cache else { return load() }
         return cache.value.withLock { cached in
-            if let cached: Value { return cached }
+            if let cached: Value {
+                #if DEBUG
+                // Debug builds check the cache against the store, to catch a change that no refresh reported.
+                if let cached = cached as? any Equatable, !cached.isEqual(to: load()) {
+                    assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, or don't cache.")
+                }
+                #endif
+                return cached
+            }
             let loaded: Value = load()
             cached = loaded
             return loaded
