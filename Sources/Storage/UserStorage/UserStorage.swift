@@ -20,9 +20,9 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
     /// Creates storage for the key that returns the default value until something is stored.
     public init(wrappedValue: Value, _ key: String) {
-        _stored = ObservedState(wrappedValue: wrappedValue, id: ["UserDefaults", key, String(reflecting: Value.self)],
-                                load: { UserDefaults.standard.object(Value.self, forKey: key) },
-                                save: { UserDefaults.standard.set(encoding: $0, forKey: key) },
+        _stored = ObservedState(wrappedValue: wrappedValue, id: "UserDefaults.\(key)",
+                                get: { UserDefaults.standard.object(Value.self, forKey: key) },
+                                set: { UserDefaults.standard.set(encoding: $0, forKey: key) },
                                 watch: { changed in UserDefaults.addObserver(forKey: key, using: changed) })
     }
 
