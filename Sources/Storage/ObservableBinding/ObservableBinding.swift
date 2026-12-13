@@ -89,16 +89,10 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// Tells every reader that the value changed outside this wrapper, at once without an animation, and with one on
     /// the main actor shortly after.
     private func changed(animation: Animation?) {
-        changed(transaction: animation.map { Transaction(animation: $0) })
-    }
-
-    /// Tells every reader that the value changed outside this wrapper, at once without a transaction, and inside it on
-    /// the main actor shortly after.
-    private func changed(transaction: Transaction?) {
-        guard let transaction: Transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
+        guard let animation: Animation else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
         let state: ObservableBinding = self
         Task { @MainActor in
-            withTransaction(transaction) { state.changed(transaction: nil) }
+            withAnimation(animation) { state.changed(animation: nil) }
         }
     }
 }
