@@ -1,4 +1,6 @@
 import Combine
+import Darwin
+import Dispatch
 import Foundation
 import Observation
 import SwiftUI
@@ -9,8 +11,9 @@ import SwiftUI
 ///
 /// With only `get` and `set` it is complete for a value that changes only through it and its copies. When the value
 /// can change elsewhere, including through another wrapper for the same value, since each wrapper tracks its own
-/// readers, call `watch` once, right after creating it, with what reports those changes. The watch lives as long as
-/// the last copy of the wrapper, so a view that SwiftUI rebuilds never piles them up.
+/// readers, call one of the `watch` overloads, right after creating it, with what reports those changes. Each watch
+/// adds to the ones before, and lives as long as the last copy of the wrapper, so a view that SwiftUI rebuilds never
+/// piles them up.
 ///
 /// A public wrapper holds one and forwards to it, since the compiler takes `wrappedValue` only from inside the
 /// wrapper's own braces:
@@ -30,9 +33,9 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
     /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
     private let registrar: ObservationRegistrar = ObservationRegistrar()
     private let save: @Sendable (Value) -> Void
-    /// Stops the watch when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but this
-    /// is only written by `watch`, which is `mutating` and so has the copy to itself, and is never read.
-    nonisolated(unsafe) private var observer: AnyCancellable?
+    /// Stops every watch when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but
+    /// this is only written by `watch`, which is `mutating` and so has the copy to itself, and is never read.
+    nonisolated(unsafe) private var observers: [AnyCancellable] = []
 
     /// Creates a wrapper for the value that `get` reads and `set` writes.
     init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void) {
@@ -40,17 +43,29 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
         self.save = set
     }
 
-    /// Tells every reader whenever the publisher publishes, for a value that can change outside this wrapper.
+    // MARK: Watching outside changes
+
+    // The general forms. The specific ones, in the extension below, are built on these or on `observers`.
+
+    /// Tells every reader whenever the publisher publishes, on the publisher's thread, such as a `PassthroughSubject`
+    /// or a Combine pipeline.
     mutating func watch<Changes: Publisher>(_ changes: Changes) where Changes.Failure == Never {
-        // A copy without the observer, so the observer doesn't keep itself alive.
+        // A copy without this observer, so the observer doesn't keep itself alive.
         let state: ObservedState = self
-        observer = changes.sink { _ in state.changed() }
+        observers.append(changes.sink { _ in state.changed() })
     }
 
-    /// Tells every reader whenever the notification is posted, for a value that can change outside this wrapper.
-    mutating func watch(_ name: Notification.Name, object: AnyObject? = nil) {
-        watch(NotificationCenter.default.publisher(for: name, object: object))
+    /// Tells every reader whenever the async sequence produces an element, such as an `AsyncStream` or, from iOS 26,
+    /// `Observations`. Elements arrive through a task, so readers hear of them shortly after.
+    mutating func watch<Changes: AsyncSequence & Sendable>(_ changes: Changes) where Changes.Failure == Never {
+        let state: ObservedState = self
+        let task: Task<Void, Never> = Task {
+            for await _ in changes { state.changed() }
+        }
+        observers.append(AnyCancellable { task.cancel() })
     }
+
+    // MARK: Value
 
     /// The stored value. Reading it makes the reader depend on it, and setting it tells every reader.
     var wrappedValue: Value {
@@ -71,5 +86,57 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
     /// Tells every reader that the value changed outside this wrapper.
     private func changed() {
         registrar.withMutation(of: self, keyPath: \.wrappedValue) {}
+    }
+}
+
+// MARK: - Specific watches
+
+extension ObservedState {
+
+    /// Tells every reader whenever the notification is posted in this process, from the object when one is given, on
+    /// the posting thread, such as `NSUbiquitousKeyValueStore.didChangeExternallyNotification`.
+    mutating func watch(notification name: Notification.Name, object: AnyObject? = nil) {
+        watch(NotificationCenter.default.publisher(for: name, object: object))
+    }
+
+    /// Tells every reader whenever another process, such as a widget or app extension, posts the Darwin notification,
+    /// which the writer posts with `notify_post(name)` after changing the value.
+    mutating func watch(darwinNotification name: String) {
+        let state: ObservedState = self
+        var token: Int32 = 0
+        guard notify_register_dispatch(name, &token, .global(qos: .utility), { _ in state.changed() }) == NOTIFY_STATUS_OK else { return }
+        let registered: Int32 = token
+        observers.append(AnyCancellable { notify_cancel(registered) })
+    }
+
+    /// Tells every reader whenever the property at the key path of the object changes, through key-value observing, on
+    /// the changing thread. The property must be `@objc dynamic`.
+    mutating func watch<Root: NSObject, Property>(_ keyPath: KeyPath<Root, Property>, of object: Root) {
+        watch(object.publisher(for: keyPath, options: [.new]))
+    }
+
+    /// Tells every reader whenever an item in the folder is added, removed, renamed or replaced, such as a file saved
+    /// atomically. Writing into an existing file in place doesn't count.
+    mutating func watch(folderAt url: URL) {
+        let descriptor: Int32 = open(url.path(percentEncoded: false), O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        let state: ObservedState = self
+        let source: any DispatchSourceFileSystemObject = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .global(qos: .utility))
+        source.setEventHandler { state.changed() }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        observers.append(AnyCancellable { source.cancel() })
+    }
+
+    /// Tells every reader every interval, for a value that changes with time, such as "5 minutes ago".
+    mutating func watch(every interval: Duration, tolerance: Duration? = nil) {
+        let state: ObservedState = self
+        let task: Task<Void, Never> = Task {
+            while true {
+                do { try await Task.sleep(for: interval, tolerance: tolerance) } catch { return }
+                state.changed()
+            }
+        }
+        observers.append(AnyCancellable { task.cancel() })
     }
 }
