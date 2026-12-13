@@ -3,6 +3,7 @@ import Darwin
 import notify
 import Foundation
 import Observation
+import SwiftUI
 import Testing
 @testable import Storage
 
@@ -36,6 +37,13 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         var state: ObservableBinding<Int> = emptyState()
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
         state.refresh(on: subject)
+        await change(of: state) { subject.send() }
+    }
+
+    @Test func refreshWithAnimationReachesReadersOnTheMainActor() async {
+        var state: ObservableBinding<Int> = emptyState()
+        let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
+        state.refresh(on: subject, animation: .default)
         await change(of: state) { subject.send() }
     }
 
