@@ -28,8 +28,9 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
     /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
     private let registrar: ObservationRegistrar = ObservationRegistrar()
     private let save: @Sendable (Value) -> Void
-    /// Stops the watch when the last copy of the wrapper goes away.
-    private var observer: AnyCancellable?
+    /// Stops the watch when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but this
+    /// is only ever written once, in `init`, and never read, so no two threads can touch it.
+    nonisolated(unsafe) private var observer: AnyCancellable?
 
     /// Creates a wrapper for the value that `get` reads and `set` writes, which `watch` reports outside changes to.
     init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
