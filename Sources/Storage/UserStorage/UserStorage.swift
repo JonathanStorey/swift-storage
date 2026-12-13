@@ -45,7 +45,9 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
     /// Changes the value in place while no other write through this wrapper can slip in between, such as
     /// `_recent.withLock { $0.append(item) }`.
-    public func withLock<Result, Failure: Error>(_ body: (inout Value) throws(Failure) -> Result) throws(Failure) -> Result {
+    public func withLock<Result, Failure: Error>(
+        _ body: (inout Value) throws(Failure) -> sending Result
+    ) throws(Failure) -> sending Result {
         try _stored.withLock(body)
     }
 }

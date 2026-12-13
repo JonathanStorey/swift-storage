@@ -108,8 +108,10 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// `withLock { $0.append(item) }`, and tells every reader once, unless the value is `Equatable` and unchanged.
     ///
     /// The body must not write through this wrapper, which would wait for itself.
-    public func withLock<Result, Failure: Error>(_ body: (inout Value) throws(Failure) -> Result) throws(Failure) -> Result {
-        let (result, isChanged): (Result, Bool) = try cache.writing.withLock { () throws(Failure) -> (Result, Bool) in
+    public func withLock<Result, Failure: Error>(
+        _ body: (inout Value) throws(Failure) -> sending Result
+    ) throws(Failure) -> sending Result {
+        let (result, isChanged): (Result, Bool) = try cache.writing.withLock { _ throws(Failure) -> sending (Result, Bool) in
             let old: Value = current
             var value: Value = old
             let result: Result = try body(&value)
@@ -131,10 +133,11 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
                 #if DEBUG
                 // Debug builds check the cache against the store, to catch a change that no refresh reported, but not
                 // while a write is under way, when the store is briefly ahead of the cache.
-                if let cached = cached as? any Equatable, cache.writing.try() {
-                    defer { cache.writing.unlock() }
-                    if !cached.isEqual(to: load()) {
-                        assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
+                if let cached = cached as? any Equatable {
+                    cache.writing.withLockIfAvailable { _ in
+                        if !cached.isEqual(to: load()) {
+                            assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
+                        }
                     }
                 }
                 #endif
@@ -178,7 +181,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
         let value: Mutex<Value?> = Mutex(nil)
         /// Held for a whole write, so writes through the wrapper happen one at a time. It is a separate lock from
         /// `value` because saving can report a change synchronously, which empties `value`.
-        let writing: NSLock = NSLock()
+        let writing: Mutex<Void> = Mutex(())
     }
 }
 
