@@ -23,8 +23,8 @@ struct SettingsView: View {
 - Setting `nil` removes the key. Debug builds stop on a value of 4 MB or more, which user defaults doesn't allow.
 - A view redraws when its key changes, whether through `@UserStorage`, `@AppStorage` or `UserDefaults` itself, and not
   when another key changes. Keys with dots work.
-- It works in an `@Observable` class too. Mark the property `@ObservationIgnored`, since `@UserStorage` already tells
-  observers about its changes.
+- It works in an `@Observable` class too. Mark the property `@ObservationIgnored`, which hands its observation to
+  `@UserStorage` rather than turning it off. See the `ObservableBinding` README for why.
 - `_recent.withLock { $0.append(item) }` changes a value in place without losing a change made at the same time,
   through any `@UserStorage` in the process. The body must not call `withLock` itself. Writes from `@AppStorage`,
   `UserDefaults` directly or another process aren't covered.

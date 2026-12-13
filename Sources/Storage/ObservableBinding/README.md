@@ -100,6 +100,38 @@ wrapper, which would wait for itself. Two wrappers declared separately over the 
 a storage wrapper whose store can be declared more than once should hold one lock for that store around `withLock`, as
 `UserStorage` does for user defaults.
 
+## In an `@Observable` class
+
+A wrapper built on `ObservableBinding`, or `ObservableBinding` itself, works in an `@Observable` class, and views that
+read it redraw on every set and every refresh. Mark the property `@ObservationIgnored`:
+
+```swift
+@Observable final class Ticker {
+    @ObservationIgnored @ObservableBinding var price: Double
+    @ObservationIgnored @UserStorage("currency") var currency: String = "USD"
+
+    init(socket: URLSessionWebSocketTask) {
+        _price = ObservableBinding(get: { 0 }, set: { _ in })
+        _price.refresh(fromMessagesOf: socket, decode: { message in
+            guard case .string(let text) = message else { return nil }
+            return Double(text)
+        })
+    }
+}
+```
+
+Despite its name, `@ObservationIgnored` doesn't stop the property from being observed. It tells the `@Observable` macro
+to leave the property alone, because the wrapper observes it instead of the class:
+
+- Both the macro and a property wrapper turn the property into a computed one backed by a hidden `_price`, so they
+  can't both apply, and the compiler rejects the pair.
+- The class would hear only sets made through it. The wrapper hears those and every refresh, which happen inside it.
+
+It is the same rule as for `@AppStorage` in an `@Observable` class, except that views do redraw here. A `didSet` on the
+property runs only for sets through the class, so to react in code to every change, use `Observations { ticker.price }`.
+A `let` property, such as `let price: ObservableBinding<Double>`, needs no mark, since the macro skips constants, but is
+read through `price.wrappedValue`.
+
 ## When to use `DynamicProperty` instead
 
 Make a wrapper a `DynamicProperty` only when it needs something that exists only in a view: an `@Environment` value,
