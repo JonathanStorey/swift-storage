@@ -23,7 +23,7 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
         _stored = ObservedState(wrappedValue: wrappedValue, id: ["UserDefaults", key, String(reflecting: Value.self)],
                                 load: { UserDefaults.standard.object(Value.self, forKey: key) },
                                 save: { UserDefaults.standard.set(encoding: $0, forKey: key) },
-                                watch: { changed in UserDefaults.standard.addObserver(forKey: key, using: changed) })
+                                watch: { changed in UserDefaults.addObserver(forKey: key, using: changed) })
     }
 
     /// Creates storage for the key that returns `nil` until something is stored.
@@ -81,13 +81,15 @@ fileprivate extension UserDefaults {
         }
     }
 
-    /// Calls the block after each write in this process that changes the key, for as long as the process runs.
-    func addObserver(forKey key: String, using block: @escaping @Sendable () -> Void) {
-        snapshots.withLock { $0[key] = object(forKey: key) as? NSObject }
+    /// Calls the block after each write in this process that changes the key in the standard user defaults, for as long
+    /// as the process runs. It is static because `UserDefaults` isn't `Sendable`, so the observer can't capture an
+    /// instance, and reads `standard` afresh instead.
+    static func addObserver(forKey key: String, using block: @escaping @Sendable () -> Void) {
+        snapshots.withLock { $0[key] = UserDefaults.standard.object(forKey: key) as? NSObject }
         // Posted synchronously, on the writing thread, after every write to any key.
-        _ = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: self, queue: nil) { _ in
+        _ = NotificationCenter.default.addObserver(forName: didChangeNotification, object: nil, queue: nil) { _ in
             let differs: Bool = snapshots.withLock { snapshots in
-                let current: NSObject? = self.object(forKey: key) as? NSObject
+                let current: NSObject? = UserDefaults.standard.object(forKey: key) as? NSObject
                 guard current != snapshots[key] else { return false }
                 snapshots[key] = current
                 return true
