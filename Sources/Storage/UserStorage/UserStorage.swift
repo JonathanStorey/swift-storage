@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 public import SwiftUI
+import Synchronization
 
 /// Reads and writes a value in user defaults like `AppStorage`, for any `Codable` value, from anywhere, not only views.
 ///
@@ -43,14 +44,20 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
         $stored
     }
 
-    /// Changes the value in place while no other write through this wrapper can slip in between, such as
-    /// `_recent.withLock { $0.append(item) }`.
+    /// Changes the value in place while no other `withLock` from any `UserStorage` in the process can slip in between,
+    /// such as `_recent.withLock { $0.append(item) }`. The body must not call `withLock` on any `UserStorage`.
     public func withLock<Result, Failure: Error>(
         _ body: (inout Value) throws(Failure) -> sending Result
     ) throws(Failure) -> sending Result {
-        try _stored.withLock(body)
+        // Every wrapper for a key has its own cache, so one lock for the process makes their changes atomic together.
+        // A write empties the other wrappers' caches synchronously, through `UserDefaults.didChangeNotification`,
+        // before the lock is released, so the next body always starts from the stored value.
+        try userDefaultsWriting.withLock { _ throws(Failure) -> sending Result in try _stored.withLock(body) }
     }
 }
+
+/// Held by `UserStorage.withLock`, so changes in place through separate wrappers of the same key don't lose each other.
+private let userDefaultsWriting: Mutex<Void> = Mutex(())
 
 extension UserDefaults {
 

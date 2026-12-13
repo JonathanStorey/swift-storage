@@ -70,6 +70,21 @@ private final class Settings {
         writer.wrappedValue = nil
     }
 
+    @Test func withLockKeepsConcurrentChangesAcrossWrappers() async {
+        let key: String = UUID().uuidString
+        let first: UserStorage<Int> = UserStorage(wrappedValue: 0, key)
+        let second: UserStorage<Int> = UserStorage(wrappedValue: 0, key)
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<100 {
+                let storage: UserStorage<Int> = index.isMultiple(of: 2) ? first : second
+                group.addTask { storage.withLock { $0 += 1 } }
+            }
+        }
+        #expect(first.wrappedValue == 100)
+        #expect(second.wrappedValue == 100)
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+
     @Test func writeThroughUserDefaultsNotifies() async {
         let key: String = UUID().uuidString
         let reader: UserStorage<Int?> = UserStorage(key)

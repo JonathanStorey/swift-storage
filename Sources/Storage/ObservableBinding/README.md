@@ -80,8 +80,9 @@ _recent.withLock { $0.append(item) }    // `_`, since `$recent` is a `Binding`
 ```
 
 Writes through the wrapper and all of its copies wait for one another. The body must not write through the same
-wrapper, which would wait for itself. Two wrappers declared separately over the same store each have their own lock,
-so they still tell each other's readers about changes, but can't make each other's changes atomic.
+wrapper, which would wait for itself. Two wrappers declared separately over the same store each have their own lock, so
+a storage wrapper whose store can be declared more than once should hold one lock for that store around `withLock`, as
+`UserStorage` does for user defaults.
 
 ## When to use `DynamicProperty` instead
 

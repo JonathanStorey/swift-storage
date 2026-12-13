@@ -25,8 +25,9 @@ struct SettingsView: View {
   when another key changes. Keys with dots work.
 - It works in an `@Observable` class too. Mark the property `@ObservationIgnored`, since `@UserStorage` already tells
   observers about its changes.
-- `_recent.withLock { $0.append(item) }` changes a value in place without losing a change made at the same time
-  through the same wrapper.
+- `_recent.withLock { $0.append(item) }` changes a value in place without losing a change made at the same time,
+  through any `@UserStorage` in the process. The body must not call `withLock` itself. Writes from `@AppStorage`,
+  `UserDefaults` directly or another process aren't covered.
 - Changes made by another process, such as a widget, aren't seen until something in this process writes to user
   defaults.
 
