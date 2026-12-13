@@ -70,6 +70,19 @@ stops the app when they differ, naming the type.
 
 Setting a value equal to the stored one still saves it, but doesn't tell readers, when the value is `Equatable`.
 
+## Changing a value in place
+
+`items.append(x)` reads and then writes, so two threads can lose one of the appends. `withLock` makes the whole change
+one step, with the same signature as `Mutex.withLock`, and tells readers once:
+
+```swift
+_recent.withLock { $0.append(item) }    // `_`, since `$recent` is a `Binding`
+```
+
+Writes through the wrapper and all of its copies wait for one another. The body must not write through the same
+wrapper, which would wait for itself. Two wrappers declared separately over the same store each have their own lock,
+so they still tell each other's readers about changes, but can't make each other's changes atomic.
+
 ## When to use `DynamicProperty` instead
 
 Make a wrapper a `DynamicProperty` only when it needs something that exists only in a view: an `@Environment` value,
