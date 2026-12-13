@@ -1,7 +1,7 @@
-# ObservableBinding
+# RefreshableBinding
 
-`@ObservableBinding` is a binding, like `Binding(get:set:)`, to a value that something else stores, which views and
-other observers track through Observation. It is the building block for the package's storage wrappers, and for your
+`@RefreshableBinding` is a binding, like `Binding(get:set:)`, to a value that something else stores, which refreshes
+when the store changes elsewhere, and which views and other observers track through Observation. It is the building block for the package's storage wrappers, and for your
 own.
 
 It isn't a `DynamicProperty`, so it works the same in a view, in an `@Observable` model, in a test or in a plain
@@ -9,16 +9,16 @@ function. A view that reads it redraws when it changes, because reading it is tr
 
 ## Build a storage wrapper on it
 
-A wrapper holds an `ObservableBinding` and forwards to it. The compiler only takes `wrappedValue` from inside the
+A wrapper holds an `RefreshableBinding` and forwards to it. The compiler only takes `wrappedValue` from inside the
 wrapper's own braces, so those two lines are the only ones every wrapper repeats.
 
 ```swift
 @propertyWrapper
 struct ScoreStorage: Sendable {
-    @ObservableBinding private var stored: Int
+    @RefreshableBinding private var stored: Int
 
     init(wrappedValue: Int, _ name: String) {
-        _stored = ObservableBinding(get: { Scores.shared.value(for: name) ?? wrappedValue },
+        _stored = RefreshableBinding(get: { Scores.shared.value(for: name) ?? wrappedValue },
                                     set: { Scores.shared.setValue($0, for: name) },
                                     animation: .default)
         _stored.refresh(on: Scores.didChange)
@@ -76,7 +76,7 @@ modifiers such as `.animation(_:value:)` apply to every change.
 
 ## Caching
 
-A storage wrapper's store changes only through `set` and the refreshes, so `ObservableBinding` always caches. It calls
+A storage wrapper's store changes only through `set` and the refreshes, so `RefreshableBinding` always caches. It calls
 `get` once, and again only after a refresh, and keeps what was set in between. Its refreshes must therefore report
 every change the wrapper doesn't make itself. For a store with no change signal, such as the keychain, poll it with
 `refresh(every:)`. A value computed from something else, such as `Date.now`, belongs in a computed property, not here.
@@ -102,16 +102,16 @@ a storage wrapper whose store can be declared more than once should hold one loc
 
 ## In an `@Observable` class
 
-A wrapper built on `ObservableBinding`, or `ObservableBinding` itself, works in an `@Observable` class, and views that
+A wrapper built on `RefreshableBinding`, or `RefreshableBinding` itself, works in an `@Observable` class, and views that
 read it redraw on every set and every refresh. Mark the property `@ObservationIgnored`:
 
 ```swift
 @Observable final class Ticker {
-    @ObservationIgnored @ObservableBinding var price: Double
+    @ObservationIgnored @RefreshableBinding var price: Double
     @ObservationIgnored @UserStorage("currency") var currency: String = "USD"
 
     init(socket: URLSessionWebSocketTask) {
-        _price = ObservableBinding(get: { 0 }, set: { _ in })
+        _price = RefreshableBinding(get: { 0 }, set: { _ in })
         _price.refresh(fromMessagesOf: socket, decode: { message in
             guard case .string(let text) = message else { return nil }
             return Double(text)
@@ -129,12 +129,12 @@ to leave the property alone, because the wrapper observes it instead of the clas
 
 It is the same rule as for `@AppStorage` in an `@Observable` class, except that views do redraw here. A `didSet` on the
 property runs only for sets through the class, so to react in code to every change, use `Observations { ticker.price }`.
-A `let` property, such as `let price: ObservableBinding<Double>`, needs no mark, since the macro skips constants, but is
+A `let` property, such as `let price: RefreshableBinding<Double>`, needs no mark, since the macro skips constants, but is
 read through `price.wrappedValue`.
 
 ## When to use `DynamicProperty` instead
 
 Make a wrapper a `DynamicProperty` only when it needs something that exists only in a view: an `@Environment` value,
-`@SceneStorage`, or state that should reset when the view goes away. It can still hold an `ObservableBinding`, and
+`@SceneStorage`, or state that should reset when the view goes away. It can still hold an `RefreshableBinding`, and
 rebuild it in `update()` when an environment value it depends on changes. `PublicStorage` is the example in this
 package.

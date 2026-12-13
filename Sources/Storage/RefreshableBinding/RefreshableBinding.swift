@@ -25,7 +25,7 @@ import Synchronization
 /// wrapper's own braces:
 ///
 /// ```swift
-/// @ObservableBinding private var stored: Value
+/// @RefreshableBinding private var stored: Value
 ///
 /// public var wrappedValue: Value {
 ///     get { stored }
@@ -33,7 +33,7 @@ import Synchronization
 /// }
 /// ```
 @propertyWrapper
-public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
+public struct RefreshableBinding<Value: Sendable>: Observable, Sendable {
 
     private let load: @Sendable () -> Value
     /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
@@ -76,7 +76,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// or a Combine pipeline. A failure ends the refresh.
     public mutating func refresh<Changes: Publisher>(on changes: Changes) {
         // A copy without this observer, so the observer doesn't keep itself alive.
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         observers.append(changes.sink(receiveCompletion: { _ in }, receiveValue: { _ in state.changed() }))
     }
 
@@ -84,7 +84,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// `URLSession.bytes(from:)` or, from iOS 26, `Observations`. Elements arrive through a task, so readers hear of them
     /// shortly after. An error ends the refresh.
     public mutating func refresh<Changes: AsyncSequence & Sendable>(on changes: Changes) {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         let task: Task<Void, Never> = Task {
             do { for try await _ in changes { state.changed() } } catch {}
         }
@@ -94,14 +94,14 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// Saves every value the publisher publishes, on the publisher's thread, and tells every reader as other refreshes
     /// do, for a source whose news is the new value itself, such as a price from a server. A failure ends the refresh.
     public mutating func refresh<Values: Publisher>(from values: Values) where Values.Output == Value {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         observers.append(values.sink(receiveCompletion: { _ in }, receiveValue: { value in state.changed(to: value) }))
     }
 
     /// Saves every value the async sequence produces, through a task, and tells every reader as other refreshes do,
     /// for a source whose news is the new value itself, such as messages from a web socket. An error ends the refresh.
     public mutating func refresh<Values: AsyncSequence & Sendable>(from values: Values) where Values.Element == Value {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         let task: Task<Void, Never> = Task {
             do { for try await value in values { state.changed(to: value) } } catch {}
         }
@@ -162,7 +162,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
                 if let cached = cached as? any Equatable {
                     cache.writing.withLockIfAvailable { _ in
                         if !cached.isEqual(to: load()) {
-                            assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
+                            assertionFailure("RefreshableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
                         }
                     }
                 }
@@ -178,7 +178,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// A binding to the value, for controls such as `TextField` and `Toggle`, whose changes from the main actor
     /// happen in the wrapper's transaction. Writes in code keep the caller's transaction, as with `State`.
     public var projectedValue: Binding<Value> {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         return Binding(get: { state.wrappedValue }, set: { newValue in
             guard let transaction = state.transaction, Thread.isMainThread else { return state.wrappedValue = newValue }
             MainActor.assumeIsolated {
@@ -204,7 +204,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
     private func notify() {
         guard let transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         let notify: @MainActor @Sendable () -> Void = {
             withTransaction(transaction()) { state.registrar.withMutation(of: state, keyPath: \.wrappedValue) {} }
         }
@@ -230,7 +230,7 @@ fileprivate extension Equatable {
 
 // MARK: - Specific refreshes
 
-extension ObservableBinding {
+extension RefreshableBinding {
 
     /// Tells every reader whenever the notification is posted in this process, from the object when one is given, on
     /// the posting thread, such as `NSUbiquitousKeyValueStore.didChangeExternallyNotification`.
@@ -241,7 +241,7 @@ extension ObservableBinding {
     /// Tells every reader whenever another process, such as a widget or app extension, posts the Darwin notification,
     /// which the writer posts with `notify_post(name)` after changing the value.
     public mutating func refresh(onDarwinNotification name: String) {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         var token: Int32 = 0
         guard notify_register_dispatch(name, &token, .global(qos: .utility), { _ in state.changed() }) == NOTIFY_STATUS_OK else { return }
         let registered: Int32 = token
@@ -259,7 +259,7 @@ extension ObservableBinding {
     public mutating func refresh(onFolderAt url: URL) {
         let descriptor: Int32 = open(url.path(percentEncoded: false), O_EVTONLY)
         guard descriptor >= 0 else { return }
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         let source: any DispatchSourceFileSystemObject = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .global(qos: .utility))
         source.setEventHandler { state.changed() }
         source.setCancelHandler { close(descriptor) }
@@ -269,7 +269,7 @@ extension ObservableBinding {
 
     /// Tells every reader every interval, for a value that changes with time, such as "5 minutes ago".
     public mutating func refresh(every interval: Duration, tolerance: Duration? = nil) {
-        let state: ObservableBinding = self
+        let state: RefreshableBinding = self
         let task: Task<Void, Never> = Task {
             while true {
                 do { try await Task.sleep(for: interval, tolerance: tolerance) } catch { return }

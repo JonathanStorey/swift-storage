@@ -17,12 +17,12 @@ import Synchronization
 @propertyWrapper
 public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
-    @ObservableBinding private var stored: Value
+    @RefreshableBinding private var stored: Value
 
     /// Creates storage for the key that returns the default value until something is stored, where changes from
     /// outside and through `$` animate when an animation is given.
     public init(wrappedValue: Value, _ key: String, animation: Animation? = nil) {
-        _stored = ObservableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
+        _stored = RefreshableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
                                     set: { UserDefaults.standard.set(encoding: $0, forKey: key) }, animation: animation)
         _stored.refresh(on: UserDefaults.changes(forKey: key))
     }
