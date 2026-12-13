@@ -1,0 +1,31 @@
+# UserStorage
+
+`@UserStorage` reads and writes a value in user defaults like `@AppStorage`, for any `Codable` value, and from anywhere,
+not only views.
+
+```swift
+import Storage
+
+struct SettingsView: View {
+    @UserStorage("volume") private var volume: Int = 5                        // kept as a number
+    @UserStorage("recent") private var recent: [String] = []                  // kept as JSON
+    @UserStorage("lastOpened") private var lastOpened: Date?                  // nil until written
+    @UserStorage("theme", animation: .default) private var theme: String = "Light"
+
+    var body: some View {
+        Stepper("Volume \(volume)", value: $volume)
+    }
+}
+```
+
+- `Bool`, `Data`, `Date`, `Double`, `Int` and `String` are kept as they are, so `@AppStorage` can share the key. Anything
+  else is kept as JSON.
+- Setting `nil` removes the key. Debug builds stop on a value of 4 MB or more, which user defaults doesn't allow.
+- A view redraws when its key changes, whether through `@UserStorage`, `@AppStorage` or `UserDefaults` itself, and not
+  when another key changes. Keys with dots work.
+- It works in an `@Observable` class too. Mark the property `@ObservationIgnored`, since `@UserStorage` already tells
+  observers about its changes.
+- Changes made by another process, such as a widget, aren't seen until something in this process writes to user
+  defaults.
+
+It is built on `ObservableBinding`. See its README for how.

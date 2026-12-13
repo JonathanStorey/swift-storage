@@ -18,16 +18,17 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
     @ObservableBinding private var stored: Value
 
-    /// Creates storage for the key that returns the default value until something is stored.
-    public init(wrappedValue: Value, _ key: String) {
+    /// Creates storage for the key that returns the default value until something is stored, where changes from
+    /// outside and through `$` animate when an animation is given.
+    public init(wrappedValue: Value, _ key: String, animation: Animation? = nil) {
         _stored = ObservableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
-                                set: { UserDefaults.standard.set(encoding: $0, forKey: key) })
+                                    set: { UserDefaults.standard.set(encoding: $0, forKey: key) }, animation: animation)
         _stored.refresh(on: UserDefaults.changes(forKey: key))
     }
 
     /// Creates storage for the key that returns `nil` until something is stored.
-    public init(_ key: String) where Value: ExpressibleByNilLiteral {
-        self.init(wrappedValue: nil, key)
+    public init(_ key: String, animation: Animation? = nil) where Value: ExpressibleByNilLiteral {
+        self.init(wrappedValue: nil, key, animation: animation)
     }
 
     /// The stored value, or the default value when nothing is stored, where setting `nil` removes it. Debug builds stop

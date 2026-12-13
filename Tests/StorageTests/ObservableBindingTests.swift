@@ -33,6 +33,14 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         await change(of: copy) { state.wrappedValue = 1 }
     }
 
+    @Test func settingAnEqualValueSavesButDoesNotTellReaders() async {
+        let state: ObservableBinding<Int> = emptyState()
+        await confirmation(expectedCount: 0) { changed in
+            withObservationTracking({ _ = state.wrappedValue }, onChange: { changed() })
+            state.wrappedValue = 0
+        }
+    }
+
     @Test func refreshOnPublisher() async {
         var state: ObservableBinding<Int> = emptyState()
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
