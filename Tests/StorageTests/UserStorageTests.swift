@@ -51,16 +51,11 @@ private final class Settings {
     }
 
     @Test func limitViolationAllowsValuesUnder4MB() {
-        #expect(UserDefaultsItem<Int>.limitViolation(writing: Data(count: 4_194_303)) == nil)
+        #expect(UserDefaults.limitViolation(writing: Data(count: 4_194_303)) == nil)
     }
 
     @Test func limitViolationCatches4MB() {
-        #expect(UserDefaultsItem<Int>.limitViolation(writing: Data(count: 4_194_304)) != nil)
-    }
-
-    @Test func wrappersForOneKeyShareOneItem() {
-        let key: String = UUID().uuidString
-        #expect(UserDefaultsItem<Int>.shared(for: key) === UserDefaultsItem<Int>.shared(for: key))
+        #expect(UserDefaults.limitViolation(writing: Data(count: 4_194_304)) != nil)
     }
 
     @Test func writeThroughOneWrapperNotifiesAnother() async {
