@@ -1,5 +1,6 @@
 import Combine
 import Darwin
+import notify
 import Foundation
 import Observation
 import Testing
