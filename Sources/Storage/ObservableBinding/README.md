@@ -58,6 +58,12 @@ since `Transaction` isn't `Sendable`. It applies to every change from a refresh 
 `Binding.animation(_:)` does. Direct writes in code keep the caller's `withAnimation`, as with `@State`, and view
 modifiers such as `.animation(_:value:)` apply to every change.
 
+## Caching
+
+Pass `cached: true` to call `get` only after a refresh, and keep what was read or set in between. It is correct only
+when the refreshes report every change the wrapper doesn't make itself, since a missed change then leaves a stale
+value rather than a missed redraw. `UserStorage` caches, since its refresh sees every write in the process.
+
 Setting a value equal to the stored one still saves it, but doesn't tell readers, when the value is `Equatable`.
 
 ## When to use `DynamicProperty` instead
