@@ -11,7 +11,7 @@ private final class Counter: NSObject {
     @objc dynamic var count: Int = 0
 }
 
-/// A wrapper with nothing stored, for watching alone.
+/// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
 }
@@ -32,53 +32,53 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         await change(of: copy) { state.wrappedValue = 1 }
     }
 
-    @Test func watchPublisher() async {
+    @Test func refreshOnPublisher() async {
         var state: ObservableBinding<Int> = emptyState()
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
-        state.watch(subject)
+        state.refresh(on: subject)
         await change(of: state) { subject.send() }
     }
 
-    @Test func watchAsyncSequence() async {
+    @Test func refreshOnAsyncSequence() async {
         var state: ObservableBinding<Int> = emptyState()
         let (stream, continuation): (AsyncStream<Void>, AsyncStream<Void>.Continuation) = AsyncStream.makeStream()
-        state.watch(stream)
+        state.refresh(on: stream)
         await change(of: state) { continuation.yield() }
     }
 
-    @Test func watchNotification() async {
+    @Test func refreshOnNotification() async {
         var state: ObservableBinding<Int> = emptyState()
         let name: Notification.Name = Notification.Name(UUID().uuidString)
-        state.watch(notification: name)
+        state.refresh(on: name)
         await change(of: state) { NotificationCenter.default.post(name: name, object: nil) }
     }
 
-    @Test func watchDarwinNotification() async {
+    @Test func refreshOnDarwinNotification() async {
         var state: ObservableBinding<Int> = emptyState()
         let name: String = "StorageTests.\(UUID().uuidString)"
-        state.watch(darwinNotification: name)
+        state.refresh(onDarwinNotification: name)
         await change(of: state) { notify_post(name) }
     }
 
-    @Test func watchKeyPath() async {
+    @Test func refreshOnKeyPath() async {
         var state: ObservableBinding<Int> = emptyState()
         let counter: Counter = Counter()
-        state.watch(\.count, of: counter)
+        state.refresh(on: \.count, of: counter)
         await change(of: state) { counter.count += 1 }
     }
 
-    @Test func watchFolder() async throws {
+    @Test func refreshOnFolder() async throws {
         let folder: URL = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var state: ObservableBinding<Int> = emptyState()
-        state.watch(folderAt: folder)
+        state.refresh(onFolderAt: folder)
         await change(of: state) { try? Data("hello".utf8).write(to: folder.appending(path: "file.txt"), options: .atomic) }
     }
 
-    @Test func watchEvery() async {
+    @Test func refreshEvery() async {
         var state: ObservableBinding<Int> = emptyState()
-        state.watch(every: .milliseconds(10))
+        state.refresh(every: .milliseconds(10))
         await change(of: state) {}
     }
 }

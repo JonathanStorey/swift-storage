@@ -22,7 +22,7 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
     public init(wrappedValue: Value, _ key: String) {
         _stored = ObservableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
                                 set: { UserDefaults.standard.set(encoding: $0, forKey: key) })
-        _stored.watch(UserDefaults.changes(forKey: key))
+        _stored.refresh(on: UserDefaults.changes(forKey: key))
     }
 
     /// Creates storage for the key that returns `nil` until something is stored.

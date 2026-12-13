@@ -12,7 +12,7 @@ import SwiftUI
 ///
 /// With only `get` and `set` it is complete for a value that changes only through it and its copies. When the value
 /// can change elsewhere, including through another wrapper for the same value, since each wrapper tracks its own
-/// readers, call one of the `watch` overloads, right after creating it, with what reports those changes. Each watch
+/// readers, call one of the `refresh` overloads, right after creating it, with what reports those changes. Each one
 /// adds to the ones before, and lives as long as the last copy of the wrapper, so a view that SwiftUI rebuilds never
 /// piles them up.
 ///
@@ -34,8 +34,8 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
     private let registrar: ObservationRegistrar = ObservationRegistrar()
     private let save: @Sendable (Value) -> Void
-    /// Stops every watch when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but
-    /// this is only written by `watch`, which is `mutating` and so has the copy to itself, and is never read.
+    /// Stops every refresh source when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but
+    /// this is only written by `refresh`, which is `mutating` and so has the copy to itself, and is never read.
     nonisolated(unsafe) private var observers: [AnyCancellable] = []
 
     /// Creates a wrapper for the value that `get` reads and `set` writes.
@@ -44,13 +44,13 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
         self.save = set
     }
 
-    // MARK: Watching outside changes
+    // MARK: Refreshing on outside changes
 
     // The general forms. The specific ones, in the extension below, are built on these or on `observers`.
 
     /// Tells every reader whenever the publisher publishes, on the publisher's thread, such as a `PassthroughSubject`
     /// or a Combine pipeline.
-    mutating func watch<Changes: Publisher>(_ changes: Changes) where Changes.Failure == Never {
+    mutating func refresh<Changes: Publisher>(on changes: Changes) where Changes.Failure == Never {
         // A copy without this observer, so the observer doesn't keep itself alive.
         let state: ObservableBinding = self
         observers.append(changes.sink { _ in state.changed() })
@@ -58,7 +58,7 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
 
     /// Tells every reader whenever the async sequence produces an element, such as an `AsyncStream` or, from iOS 26,
     /// `Observations`. Elements arrive through a task, so readers hear of them shortly after.
-    mutating func watch<Changes: AsyncSequence & Sendable>(_ changes: Changes) where Changes.Failure == Never {
+    mutating func refresh<Changes: AsyncSequence & Sendable>(on changes: Changes) where Changes.Failure == Never {
         let state: ObservableBinding = self
         let task: Task<Void, Never> = Task {
             for await _ in changes { state.changed() }
@@ -90,19 +90,19 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     }
 }
 
-// MARK: - Specific watches
+// MARK: - Specific refreshes
 
 extension ObservableBinding {
 
     /// Tells every reader whenever the notification is posted in this process, from the object when one is given, on
     /// the posting thread, such as `NSUbiquitousKeyValueStore.didChangeExternallyNotification`.
-    mutating func watch(notification name: Notification.Name, object: AnyObject? = nil) {
-        watch(NotificationCenter.default.publisher(for: name, object: object))
+    mutating func refresh(on name: Notification.Name, object: AnyObject? = nil) {
+        refresh(on: NotificationCenter.default.publisher(for: name, object: object))
     }
 
     /// Tells every reader whenever another process, such as a widget or app extension, posts the Darwin notification,
     /// which the writer posts with `notify_post(name)` after changing the value.
-    mutating func watch(darwinNotification name: String) {
+    mutating func refresh(onDarwinNotification name: String) {
         let state: ObservableBinding = self
         var token: Int32 = 0
         guard notify_register_dispatch(name, &token, .global(qos: .utility), { _ in state.changed() }) == NOTIFY_STATUS_OK else { return }
@@ -112,13 +112,13 @@ extension ObservableBinding {
 
     /// Tells every reader whenever the property at the key path of the object changes, through key-value observing, on
     /// the changing thread. The property must be `@objc dynamic`.
-    mutating func watch<Root: NSObject, Property>(_ keyPath: KeyPath<Root, Property>, of object: Root) {
-        watch(object.publisher(for: keyPath, options: [.new]))
+    mutating func refresh<Root: NSObject, Property>(on keyPath: KeyPath<Root, Property>, of object: Root) {
+        refresh(on: object.publisher(for: keyPath, options: [.new]))
     }
 
     /// Tells every reader whenever an item in the folder is added, removed, renamed or replaced, such as a file saved
     /// atomically. Writing into an existing file in place doesn't count.
-    mutating func watch(folderAt url: URL) {
+    mutating func refresh(onFolderAt url: URL) {
         let descriptor: Int32 = open(url.path(percentEncoded: false), O_EVTONLY)
         guard descriptor >= 0 else { return }
         let state: ObservableBinding = self
@@ -130,7 +130,7 @@ extension ObservableBinding {
     }
 
     /// Tells every reader every interval, for a value that changes with time, such as "5 minutes ago".
-    mutating func watch(every interval: Duration, tolerance: Duration? = nil) {
+    mutating func refresh(every interval: Duration, tolerance: Duration? = nil) {
         let state: ObservableBinding = self
         let task: Task<Void, Never> = Task {
             while true {
