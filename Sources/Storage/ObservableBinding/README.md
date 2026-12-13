@@ -43,13 +43,29 @@ call adds to the ones before, and lasts as long as the wrapper.
 
 | Overload | Refreshes when |
 | --- | --- |
-| `refresh(on: publisher)` | A Combine publisher that never fails publishes |
-| `refresh(on: asyncSequence)` | An async sequence, such as an `AsyncStream`, produces an element |
+| `refresh(on: publisher)` | A Combine publisher publishes, until it fails or finishes |
+| `refresh(on: asyncSequence)` | An async sequence, such as an `AsyncStream`, produces an element, until it throws or ends |
 | `refresh(on: .NSCalendarDayChanged, object:)` | A notification is posted in this process |
 | `refresh(on: \.rate, of: player)` | An `@objc dynamic` property changes, through key-value observing |
 | `refresh(onDarwinNotification: "com.app.scores")` | Another process, such as a widget, calls `notify_post` with the name |
 | `refresh(onFolderAt: url)` | An item in the folder is added, removed, renamed or replaced |
 | `refresh(every: .seconds(60), tolerance:)` | The interval passes, for values that change with time |
+| `refresh(onLinesFrom: url, session:)` | A server streaming its response sends a line |
+| `refresh(onMessagesFrom: webSocketTask)` | A resumed web socket receives a message |
+
+These tell readers that something changed, and `get` reads the store again. When the news is the new value itself,
+such as a price from a server, use the `from:` forms instead. Each saves every value through `set`, then tells readers:
+
+| Overload | Saves |
+| --- | --- |
+| `refresh(from: publisher)` | Every value a publisher publishes |
+| `refresh(from: asyncSequence)` | Every value an async sequence produces |
+| `refresh(fromLinesAt: url, session:, decode:)` | The value `decode` makes from each streamed line, skipping `nil` |
+| `refresh(fromMessagesOf: webSocketTask, decode:)` | The value `decode` makes from each web socket message, skipping `nil` |
+
+Push notifications and CloudKit subscriptions reach an app only through its delegate, which a package can't take over.
+Post a `Notification` from `application(_:didReceiveRemoteNotification:fetchCompletionHandler:)` and refresh on its
+name.
 
 ## Animation
 
