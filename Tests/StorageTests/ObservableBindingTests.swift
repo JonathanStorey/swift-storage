@@ -13,8 +13,8 @@ private final class Counter: NSObject {
     @objc dynamic var count: Int = 0
 }
 
-/// How many times the cached test's `get` ran.
-private let reads: Mutex<Int> = Mutex(0)
+/// The store for the cached test.
+private let cachedStore: Mutex<Int> = Mutex(0)
 
 /// A store that changes without telling anyone, for the stale cache test.
 private let silentStore: Mutex<Int> = Mutex(0)
@@ -48,16 +48,19 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         }
     }
 
-    @Test func cachedReadsGetOnlyAfterARefresh() async {
-        var state: ObservableBinding<Int> = ObservableBinding(get: { reads.withLock { $0 += 1; return $0 } }, set: { _ in }, cached: true)
+    @Test func cachedValueFollowsSetsAndRefreshes() {
+        // Debug builds call `get` on every cached read to check the cache, so this checks what a cached wrapper
+        // returns, and the stale cache test checks that it caches.
+        var state: ObservableBinding<Int> = ObservableBinding(get: { cachedStore.withLock { $0 } },
+                                                               set: { value in cachedStore.withLock { $0 = value } }, cached: true)
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
         state.refresh(on: subject)
-        #expect(state.wrappedValue == 1)
-        #expect(state.wrappedValue == 1)
+        #expect(state.wrappedValue == 0)
         state.wrappedValue = 7
         #expect(state.wrappedValue == 7)
+        cachedStore.withLock { $0 = 9 }
         subject.send()
-        #expect(state.wrappedValue == 2)
+        #expect(state.wrappedValue == 9)
     }
 
     @Test func staleCacheStopsDebugBuilds() async {
