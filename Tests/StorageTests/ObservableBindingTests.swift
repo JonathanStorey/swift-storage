@@ -41,9 +41,9 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
     }
 
     @Test func refreshWithAnimationReachesReadersOnTheMainActor() async {
-        var state: ObservableBinding<Int> = emptyState()
+        var state: ObservableBinding<Int> = ObservableBinding(get: { 0 }, set: { _ in }, animation: .default)
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
-        state.refresh(on: subject, animation: .default)
+        state.refresh(on: subject)
         await change(of: state) { subject.send() }
     }
 
