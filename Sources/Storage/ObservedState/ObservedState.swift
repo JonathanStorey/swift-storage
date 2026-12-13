@@ -24,24 +24,22 @@ import Synchronization
 @propertyWrapper
 struct ObservedState<Value: Sendable>: Observable, Sendable {
 
-    private let defaultValue: Value
-    private let load: @Sendable () -> Value?
+    private let load: @Sendable () -> Value
     /// Shared by every wrapper with the same `id`. A registrar is a struct around a shared reference, so every copy of
     /// it, and of this wrapper, tracks the same readers.
     private let registrar: ObservationRegistrar
-    private let save: @Sendable (Value?) -> Void
+    private let save: @Sendable (Value) -> Void
 
-    /// Creates a wrapper for the stored value that `id` names, which returns the default value while `get` returns
-    /// `nil`, where setting `nil` calls `set` with `nil`.
-    init(wrappedValue: Value, id: String, get: @escaping @Sendable () -> Value?, set: @escaping @Sendable (Value?) -> Void,
-         watch: (_ changed: @escaping @Sendable () -> Void) -> Void = { _ in }) {
-        self.defaultValue = wrappedValue
+    /// Creates a wrapper for the stored value that `id` names, read with `get` and written with `set`. Any hashable
+    /// value can be the id, such as a key or a URL, and ids of different types never match.
+    init<ID: Hashable & Sendable>(id: ID, get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
+                                  watch: (_ changed: @escaping @Sendable () -> Void) -> Void = { _ in }) {
         self.load = get
         self.save = set
         let (registrar, isNew): (ObservationRegistrar, Bool) = registrars.withLock { registrars in
-            if let existing: ObservationRegistrar = registrars[id] { return (existing, false) }
+            if let existing: ObservationRegistrar = registrars[AnyHashable(id)] { return (existing, false) }
             let created: ObservationRegistrar = ObservationRegistrar()
-            registrars[id] = created
+            registrars[AnyHashable(id)] = created
             return (created, true)
         }
         self.registrar = registrar
@@ -52,12 +50,11 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
         }
     }
 
-    /// The stored value, or the default value when nothing is stored. Reading it makes the reader depend on it, and
-    /// setting it tells every reader.
+    /// The stored value. Reading it makes the reader depend on it, and setting it tells every reader.
     var wrappedValue: Value {
         get {
             registrar.access(self, keyPath: \.wrappedValue)
-            return load() ?? defaultValue
+            return load()
         }
         nonmutating set {
             registrar.withMutation(of: self, keyPath: \.wrappedValue) { save(newValue) }
@@ -76,4 +73,4 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
 }
 
 /// The registrar for each `id` in use.
-private let registrars: Mutex<[String: ObservationRegistrar]> = Mutex([:])
+private let registrars: Mutex<[AnyHashable: ObservationRegistrar]> = Mutex([:])
