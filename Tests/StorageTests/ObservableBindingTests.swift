@@ -19,9 +19,6 @@ private let cachedStore: Mutex<Int> = Mutex(0)
 /// A store that changes without telling anyone, for the stale cache test.
 private let silentStore: Mutex<Int> = Mutex(0)
 
-/// The store for the uncached test, changed without a refresh.
-private let uncachedStore: Mutex<Int> = Mutex(0)
-
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
@@ -55,7 +52,7 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         // Debug builds call `get` on every cached read to check the cache, so this checks what a cached wrapper
         // returns, and the stale cache test checks that it caches.
         var state: ObservableBinding<Int> = ObservableBinding(get: { cachedStore.withLock { $0 } },
-                                                               set: { value in cachedStore.withLock { $0 = value } }, cached: true)
+                                                               set: { value in cachedStore.withLock { $0 = value } })
         let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
         state.refresh(on: subject)
         #expect(state.wrappedValue == 0)
@@ -66,16 +63,9 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         #expect(state.wrappedValue == 9)
     }
 
-    @Test func uncachedReadsGetEveryTime() {
-        let state: ObservableBinding<Int> = ObservableBinding(get: { uncachedStore.withLock { $0 } }, set: { _ in }, cached: false)
-        #expect(state.wrappedValue == 0)
-        uncachedStore.withLock { $0 = 4 }
-        #expect(state.wrappedValue == 4)
-    }
-
     @Test func staleCacheStopsDebugBuilds() async {
         await #expect(processExitsWith: .failure) {
-            let state: ObservableBinding<Int> = ObservableBinding(get: { silentStore.withLock { $0 } }, set: { _ in }, cached: true)
+            let state: ObservableBinding<Int> = ObservableBinding(get: { silentStore.withLock { $0 } }, set: { _ in })
             _ = state.wrappedValue
             silentStore.withLock { $0 = 1 }
             _ = state.wrappedValue

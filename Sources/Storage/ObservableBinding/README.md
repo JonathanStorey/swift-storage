@@ -60,12 +60,10 @@ modifiers such as `.animation(_:value:)` apply to every change.
 
 ## Caching
 
-A storage wrapper's store is something only `set` and the refreshes change, so `ObservableBinding` caches by default. It
-calls `get` once, and again only after a refresh, and keeps what was set in between. That is correct only when the
-refreshes report every change the wrapper doesn't make itself, which is the job of a storage wrapper's author anyway.
-
-Pass `cached: false` when `get` computes its value from something else, such as `Date.now` or another `@Observable`
-value. Uncached, `get` runs on every read, so a view stays current, and Observation still tracks what `get` reads.
+A storage wrapper's store changes only through `set` and the refreshes, so `ObservableBinding` always caches. It calls
+`get` once, and again only after a refresh, and keeps what was set in between. Its refreshes must therefore report
+every change the wrapper doesn't make itself. For a store with no change signal, such as the keychain, poll it with
+`refresh(every:)`. A value computed from something else, such as `Date.now`, belongs in a computed property, not here.
 
 Debug builds check that contract: a cached `Equatable` value is compared with `get` on every read, and an assertion
 stops the app when they differ, naming the type.

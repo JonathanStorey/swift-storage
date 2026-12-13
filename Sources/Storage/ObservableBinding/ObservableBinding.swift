@@ -11,6 +11,10 @@ import Synchronization
 /// such as a view's body, depend on it through Observation, so it works the same in views, models, tests and plain
 /// functions without being a `DynamicProperty`.
 ///
+/// It caches the value: `get` runs once, and again only after a refresh, so it is a binding to stored values rather
+/// than computed ones. Debug builds still call `get` on every read of an `Equatable` value, and stop when it differs
+/// from the cache, which means a change arrived that no refresh reported.
+///
 /// With only `get` and `set` it is complete for a value that changes only through it and its copies. When the value
 /// can change elsewhere, including through another wrapper for the same value, since each wrapper tracks its own
 /// readers, call one of the `refresh` overloads, right after creating it, with what reports those changes. Each one
@@ -41,40 +45,27 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// `Sendable`, but this is only written by `refresh`, which is `mutating` and so has the copy to itself, and is
     /// never read.
     nonisolated(unsafe) private var observers: [AnyCancellable] = []
-    /// The value last read or written, shared by every copy, or `nil` when the wrapper doesn't cache.
-    private let cache: Cache?
+    /// The value last read or written, shared by every copy.
+    private let cache: Cache = Cache()
 
     /// Creates a wrapper for the value that `get` reads and `set` writes, whose changes from refreshes and from its
     /// binding animate when an animation is given, the way `Binding.animation(_:)` animates a binding's changes.
-    ///
-    /// When `cached`, as it is unless told otherwise, it calls `get` only after a refresh, and keeps what it read or was
-    /// set in between, which is correct only when its refreshes report every change the wrapper doesn't make itself.
-    /// Pass `false` when `get` computes its value from something else, such as the time or another `@Observable`
-    /// value, which then stays tracked.
-    public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void, animation: Animation? = nil,
-                cached: Bool = true) {
+    public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void, animation: Animation? = nil) {
         guard let animation: Animation else {
-            self.init(get: get, set: set, transaction: nil, cached: cached)
+            self.init(get: get, set: set, transaction: nil)
             return
         }
-        self.init(get: get, set: set, transaction: { Transaction(animation: animation) }, cached: cached)
+        self.init(get: get, set: set, transaction: { Transaction(animation: animation) })
     }
 
     /// Creates a wrapper for the value that `get` reads and `set` writes, whose changes from refreshes and from its
     /// binding happen in the transaction, which is made on the main actor each time because `Transaction` isn't
     /// `Sendable`.
-    ///
-    /// When `cached`, as it is unless told otherwise, it calls `get` only after a refresh, and keeps what it read or was
-    /// set in between, which is correct only when its refreshes report every change the wrapper doesn't make itself.
-    /// Pass `false` when `get` computes its value from something else, such as the time or another `@Observable`
-    /// value, which then stays tracked. Debug builds still call
-    /// `get` on every read of an `Equatable` value, and stop when it differs from the cache.
     public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
-                transaction: (@MainActor @Sendable () -> Transaction)?, cached: Bool = true) {
+                transaction: (@MainActor @Sendable () -> Transaction)?) {
         self.load = get
         self.save = set
         self.transaction = transaction
-        self.cache = cached ? Cache() : nil
     }
 
     // MARK: Refreshing on outside changes
@@ -109,22 +100,22 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
             return current
         }
         nonmutating set {
-            defer { cache?.value.withLock { $0 = newValue } }
+            defer { cache.value.withLock { $0 = newValue } }
             // An equal value is still saved, but readers aren't told, as `@Observable` does since Swift 6.2.
             if (newValue as? any Equatable)?.isEqual(to: current) == true { return save(newValue) }
             registrar.withMutation(of: self, keyPath: \.wrappedValue) { save(newValue) }
         }
     }
 
-    /// The stored value, from the cache when there is one, without making the reader depend on it.
+    /// The stored value, from the cache, calling `get` only when a refresh has emptied it, without making the reader
+    /// depend on it.
     private var current: Value {
-        guard let cache else { return load() }
-        return cache.value.withLock { cached in
+        cache.value.withLock { cached in
             if let cached: Value {
                 #if DEBUG
                 // Debug builds check the cache against the store, to catch a change that no refresh reported.
                 if let cached = cached as? any Equatable, !cached.isEqual(to: load()) {
-                    assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, or don't cache.")
+                    assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
                 }
                 #endif
                 return cached
@@ -153,7 +144,7 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// SwiftUI animates only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
     private func changed() {
         // The next read calls `get` again.
-        cache?.value.withLock { $0 = nil }
+        cache.value.withLock { $0 = nil }
         guard let transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
         let state: ObservableBinding = self
         let notify: @MainActor @Sendable () -> Void = {
