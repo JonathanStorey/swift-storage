@@ -22,6 +22,11 @@ private let silentStore: Mutex<Int> = Mutex(0)
 /// The store for the concurrent `withLock` test.
 private let lockedStore: Mutex<Int> = Mutex(0)
 
+/// The stores for the tests of refreshes that bring values.
+private let publishedStore: Mutex<Int> = Mutex(0)
+private let streamedStore: Mutex<Int> = Mutex(0)
+private let linesStore: Mutex<Int> = Mutex(0)
+
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
@@ -104,6 +109,45 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         let (stream, continuation): (AsyncStream<Void>, AsyncStream<Void>.Continuation) = AsyncStream.makeStream()
         state.refresh(on: stream)
         await change(of: state) { continuation.yield() }
+    }
+
+    @Test func refreshOnThrowingAsyncSequence() async {
+        var state: ObservableBinding<Int> = emptyState()
+        let (stream, continuation): (AsyncThrowingStream<Void, any Error>, AsyncThrowingStream<Void, any Error>.Continuation) =
+            AsyncThrowingStream.makeStream()
+        state.refresh(on: stream)
+        await change(of: state) { continuation.yield() }
+        continuation.finish(throwing: URLError(.networkConnectionLost))
+    }
+
+    @Test func refreshFromPublisherSavesAndTells() async {
+        var state: ObservableBinding<Int> = ObservableBinding(get: { publishedStore.withLock { $0 } },
+                                                              set: { value in publishedStore.withLock { $0 = value } })
+        let subject: PassthroughSubject<Int, any Error> = PassthroughSubject()
+        state.refresh(from: subject)
+        await change(of: state) { subject.send(5) }
+        #expect(state.wrappedValue == 5)
+        #expect(publishedStore.withLock { $0 } == 5)
+    }
+
+    @Test func refreshFromAsyncSequenceSavesAndTells() async {
+        var state: ObservableBinding<Int> = ObservableBinding(get: { streamedStore.withLock { $0 } },
+                                                              set: { value in streamedStore.withLock { $0 = value } })
+        let (stream, continuation): (AsyncStream<Int>, AsyncStream<Int>.Continuation) = AsyncStream.makeStream()
+        state.refresh(from: stream)
+        await change(of: state) { continuation.yield(7) }
+        #expect(state.wrappedValue == 7)
+        #expect(streamedStore.withLock { $0 } == 7)
+    }
+
+    @Test func refreshFromLinesAtURL() async throws {
+        let file: URL = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).txt")
+        try Data("not a number\n42\n".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var state: ObservableBinding<Int> = ObservableBinding(get: { linesStore.withLock { $0 } },
+                                                              set: { value in linesStore.withLock { $0 = value } })
+        await change(of: state) { state.refresh(fromLinesAt: file, decode: { Int($0) }) }
+        #expect(state.wrappedValue == 42)
     }
 
     @Test func refreshOnNotification() async {

@@ -73,19 +73,37 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     // The general forms. The specific ones, in the extension below, are built on these or on `observers`.
 
     /// Tells every reader whenever the publisher publishes, on the publisher's thread, such as a `PassthroughSubject`
-    /// or a Combine pipeline.
-    public mutating func refresh<Changes: Publisher>(on changes: Changes) where Changes.Failure == Never {
+    /// or a Combine pipeline. A failure ends the refresh.
+    public mutating func refresh<Changes: Publisher>(on changes: Changes) {
         // A copy without this observer, so the observer doesn't keep itself alive.
         let state: ObservableBinding = self
-        observers.append(changes.sink { _ in state.changed() })
+        observers.append(changes.sink(receiveCompletion: { _ in }, receiveValue: { _ in state.changed() }))
     }
 
-    /// Tells every reader whenever the async sequence produces an element, such as an `AsyncStream` or, from iOS 26,
-    /// `Observations`. Elements arrive through a task, so readers hear of them shortly after.
-    public mutating func refresh<Changes: AsyncSequence & Sendable>(on changes: Changes) where Changes.Failure == Never {
+    /// Tells every reader whenever the async sequence produces an element, such as an `AsyncStream`, the lines of
+    /// `URLSession.bytes(from:)` or, from iOS 26, `Observations`. Elements arrive through a task, so readers hear of them
+    /// shortly after. An error ends the refresh.
+    public mutating func refresh<Changes: AsyncSequence & Sendable>(on changes: Changes) {
         let state: ObservableBinding = self
         let task: Task<Void, Never> = Task {
-            for await _ in changes { state.changed() }
+            do { for try await _ in changes { state.changed() } } catch {}
+        }
+        observers.append(AnyCancellable { task.cancel() })
+    }
+
+    /// Saves every value the publisher publishes, on the publisher's thread, and tells every reader as other refreshes
+    /// do, for a source whose news is the new value itself, such as a price from a server. A failure ends the refresh.
+    public mutating func refresh<Values: Publisher>(from values: Values) where Values.Output == Value {
+        let state: ObservableBinding = self
+        observers.append(values.sink(receiveCompletion: { _ in }, receiveValue: { value in state.changed(to: value) }))
+    }
+
+    /// Saves every value the async sequence produces, through a task, and tells every reader as other refreshes do,
+    /// for a source whose news is the new value itself, such as messages from a web socket. An error ends the refresh.
+    public mutating func refresh<Values: AsyncSequence & Sendable>(from values: Values) where Values.Element == Value {
+        let state: ObservableBinding = self
+        let task: Task<Void, Never> = Task {
+            do { for try await value in values { state.changed(to: value) } } catch {}
         }
         observers.append(AnyCancellable { task.cancel() })
     }
@@ -111,7 +129,17 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     public func withLock<Result, Failure: Error>(
         _ body: (inout Value) throws(Failure) -> sending Result
     ) throws(Failure) -> sending Result {
-        let (result, isChanged): (Result, Bool) = try cache.writing.withLock { _ throws(Failure) -> sending (Result, Bool) in
+        let (result, isChanged): (Result, Bool) = try write(body)
+        if isChanged { registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
+        return result
+    }
+
+    /// Changes, saves and caches the value under the write lock, without telling readers, and returns whether it
+    /// changed, for `withLock` and the refreshes that bring values, which tell readers in different transactions.
+    private func write<Result, Failure: Error>(
+        _ body: (inout Value) throws(Failure) -> sending Result
+    ) throws(Failure) -> sending (result: Result, isChanged: Bool) {
+        try cache.writing.withLock { _ throws(Failure) -> sending (result: Result, isChanged: Bool) in
             let old: Value = current
             var value: Value = old
             let result: Result = try body(&value)
@@ -121,8 +149,6 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
             cache.value.withLock { $0 = value }
             return (result, isChanged)
         }
-        if isChanged { registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
-        return result
     }
 
     /// The stored value, from the cache, calling `get` only when a refresh has emptied it, without making the reader
@@ -161,13 +187,22 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
         })
     }
 
-    /// Tells every reader that the value changed outside this wrapper. Without a transaction it happens at once, in
-    /// whatever transaction the change arrived in, so a `withAnimation` around the cause applies. With one it happens in
-    /// the wrapper's transaction on the main actor, at once when already there, and shortly after otherwise, since
-    /// SwiftUI animates only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
+    /// Tells every reader that the value changed outside this wrapper, so the next read calls `get` again.
     private func changed() {
-        // The next read calls `get` again.
         cache.value.withLock { $0 = nil }
+        notify()
+    }
+
+    /// Saves a value that arrived from outside, and tells every reader, unless the value is `Equatable` and unchanged.
+    private func changed(to value: Value) {
+        if write({ $0 = value }).isChanged { notify() }
+    }
+
+    /// Tells every reader of a change from outside. Without a transaction it happens at once, in whatever transaction
+    /// the change arrived in, so a `withAnimation` around the cause applies. With one it happens in the wrapper's
+    /// transaction on the main actor, at once when already there, and shortly after otherwise, since SwiftUI animates
+    /// only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
+    private func notify() {
         guard let transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
         let state: ObservableBinding = self
         let notify: @MainActor @Sendable () -> Void = {
@@ -242,5 +277,57 @@ extension ObservableBinding {
             }
         }
         observers.append(AnyCancellable { task.cancel() })
+    }
+
+    /// Tells every reader whenever the resource at the URL sends a line, such as an event from a server that streams
+    /// them, which the session reads while the wrapper lives. An error, or the end of the response, ends the refresh.
+    public mutating func refresh(onLinesFrom url: URL, session: URLSession = .shared) {
+        refresh(on: session.lines(from: url))
+    }
+
+    /// Saves the value that `decode` makes from every line the resource at the URL sends, skipping lines it returns
+    /// `nil` for, and tells every reader. An error, or the end of the response, ends the refresh.
+    public mutating func refresh(fromLinesAt url: URL, session: URLSession = .shared,
+                                 decode: @escaping @Sendable (String) -> Value?) {
+        refresh(from: session.lines(from: url).compactMap(decode))
+    }
+
+    /// Tells every reader whenever the web socket receives a message. Resume the task first. Closing it ends the
+    /// refresh.
+    public mutating func refresh(onMessagesFrom task: URLSessionWebSocketTask) {
+        refresh(on: task.messages)
+    }
+
+    /// Saves the value that `decode` makes from every message the web socket receives, skipping messages it returns
+    /// `nil` for, and tells every reader. Resume the task first. Closing it ends the refresh.
+    public mutating func refresh(fromMessagesOf task: URLSessionWebSocketTask,
+                                 decode: @escaping @Sendable (URLSessionWebSocketTask.Message) -> Value?) {
+        refresh(from: task.messages.compactMap(decode))
+    }
+}
+
+fileprivate extension URLSession {
+
+    /// The lines of the resource at the URL, as they arrive, until the response ends or the reader stops.
+    func lines(from url: URL) -> AsyncThrowingStream<String, any Error> {
+        AsyncThrowingStream { continuation in
+            let task: Task<Void, Never> = Task {
+                do {
+                    for try await line in try await bytes(from: url).0.lines { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+fileprivate extension URLSessionWebSocketTask {
+
+    /// The messages the web socket receives, until it closes.
+    var messages: AsyncThrowingStream<Message, any Error> {
+        AsyncThrowingStream { [self] in try await receive() }
     }
 }
