@@ -22,7 +22,8 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
     /// outside and through `$` animate when an animation is given.
     public init(wrappedValue: Value, _ key: String, animation: Animation? = nil) {
         _stored = ObservableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
-                                    set: { UserDefaults.standard.set(encoding: $0, forKey: key) }, animation: animation)
+                                    set: { UserDefaults.standard.set(encoding: $0, forKey: key) }, animation: animation,
+                                    cached: true)
         _stored.refresh(on: UserDefaults.changes(forKey: key))
     }
 

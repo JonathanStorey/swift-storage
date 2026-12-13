@@ -4,6 +4,7 @@ import notify
 import Foundation
 import Observation
 import SwiftUI
+import Synchronization
 import Testing
 @testable import Storage
 
@@ -11,6 +12,9 @@ import Testing
 private final class Counter: NSObject {
     @objc dynamic var count: Int = 0
 }
+
+/// How many times the cached test's `get` ran.
+private let reads: Mutex<Int> = Mutex(0)
 
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
@@ -39,6 +43,18 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
             withObservationTracking({ _ = state.wrappedValue }, onChange: { changed() })
             state.wrappedValue = 0
         }
+    }
+
+    @Test func cachedReadsGetOnlyAfterARefresh() async {
+        var state: ObservableBinding<Int> = ObservableBinding(get: { reads.withLock { $0 += 1; return $0 } }, set: { _ in }, cached: true)
+        let subject: PassthroughSubject<Void, Never> = PassthroughSubject()
+        state.refresh(on: subject)
+        #expect(state.wrappedValue == 1)
+        #expect(state.wrappedValue == 1)
+        state.wrappedValue = 7
+        #expect(state.wrappedValue == 7)
+        subject.send()
+        #expect(state.wrappedValue == 2)
     }
 
     @Test func refreshOnPublisher() async {

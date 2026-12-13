@@ -5,6 +5,7 @@ import Dispatch
 public import Foundation
 public import Observation
 public import SwiftUI
+import Synchronization
 
 /// Reads and writes a stored value through the closures it is given, like `Binding(get:set:)`, and makes every reader,
 /// such as a view's body, depend on it through Observation, so it works the same in views, models, tests and plain
@@ -40,25 +41,35 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// `Sendable`, but this is only written by `refresh`, which is `mutating` and so has the copy to itself, and is
     /// never read.
     nonisolated(unsafe) private var observers: [AnyCancellable] = []
+    /// The value last read or written, shared by every copy, or `nil` when the wrapper doesn't cache.
+    private let cache: Cache?
 
     /// Creates a wrapper for the value that `get` reads and `set` writes, whose changes from refreshes and from its
     /// binding animate when an animation is given, the way `Binding.animation(_:)` animates a binding's changes.
-    public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void, animation: Animation? = nil) {
+    ///
+    /// When `cached`, it calls `get` only after a refresh, and keeps what it read or was set in between, which is
+    /// correct only when its refreshes report every change the wrapper doesn't make itself.
+    public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void, animation: Animation? = nil,
+                cached: Bool = false) {
         guard let animation: Animation else {
-            self.init(get: get, set: set, transaction: nil)
+            self.init(get: get, set: set, transaction: nil, cached: cached)
             return
         }
-        self.init(get: get, set: set, transaction: { Transaction(animation: animation) })
+        self.init(get: get, set: set, transaction: { Transaction(animation: animation) }, cached: cached)
     }
 
     /// Creates a wrapper for the value that `get` reads and `set` writes, whose changes from refreshes and from its
     /// binding happen in the transaction, which is made on the main actor each time because `Transaction` isn't
     /// `Sendable`.
+    ///
+    /// When `cached`, it calls `get` only after a refresh, and keeps what it read or was set in between, which is
+    /// correct only when its refreshes report every change the wrapper doesn't make itself.
     public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
-         transaction: (@MainActor @Sendable () -> Transaction)?) {
+                transaction: (@MainActor @Sendable () -> Transaction)?, cached: Bool = false) {
         self.load = get
         self.save = set
         self.transaction = transaction
+        self.cache = cached ? Cache() : nil
     }
 
     // MARK: Refreshing on outside changes
@@ -90,12 +101,24 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     public var wrappedValue: Value {
         get {
             registrar.access(self, keyPath: \.wrappedValue)
-            return load()
+            return current
         }
         nonmutating set {
+            defer { cache?.value.withLock { $0 = newValue } }
             // An equal value is still saved, but readers aren't told, as `@Observable` does since Swift 6.2.
-            if (newValue as? any Equatable)?.isEqual(to: load()) == true { return save(newValue) }
+            if (newValue as? any Equatable)?.isEqual(to: current) == true { return save(newValue) }
             registrar.withMutation(of: self, keyPath: \.wrappedValue) { save(newValue) }
+        }
+    }
+
+    /// The stored value, from the cache when there is one, without making the reader depend on it.
+    private var current: Value {
+        guard let cache else { return load() }
+        return cache.value.withLock { cached in
+            if let cached: Value { return cached }
+            let loaded: Value = load()
+            cached = loaded
+            return loaded
         }
     }
 
@@ -116,12 +139,19 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// the wrapper's transaction on the main actor, at once when already there, and shortly after otherwise, since
     /// SwiftUI animates only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
     private func changed() {
+        // The next read calls `get` again.
+        cache?.value.withLock { $0 = nil }
         guard let transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
         let state: ObservableBinding = self
         let notify: @MainActor @Sendable () -> Void = {
             withTransaction(transaction()) { state.registrar.withMutation(of: state, keyPath: \.wrappedValue) {} }
         }
         if Thread.isMainThread { MainActor.assumeIsolated(notify) } else { Task { @MainActor in notify() } }
+    }
+
+    /// The value last read or written, in a reference so every copy of the wrapper shares it.
+    private final class Cache: Sendable {
+        let value: Mutex<Value?> = Mutex(nil)
     }
 }
 
