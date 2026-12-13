@@ -1,6 +1,6 @@
+import Combine
 import Foundation
 public import SwiftUI
-import Synchronization
 
 /// Reads and writes a value in user defaults like `AppStorage`, for any `Codable` value, from anywhere, not only views.
 ///
@@ -20,10 +20,9 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
     /// Creates storage for the key that returns the default value until something is stored.
     public init(wrappedValue: Value, _ key: String) {
-        _stored = ObservedState(id: "UserDefaults.\(key)",
-                                get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
+        _stored = ObservedState(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
                                 set: { UserDefaults.standard.set(encoding: $0, forKey: key) },
-                                watch: { changed in UserDefaults.addObserver(forKey: key, using: changed) })
+                                watch: { changed in UserDefaults.observer(forKey: key, using: changed) })
     }
 
     /// Creates storage for the key that returns `nil` until something is stored.
@@ -52,9 +51,6 @@ extension UserDefaults {
     }
 }
 
-/// What each watched key held when last checked, so a write to another key doesn't count as a change to it.
-private let snapshots: Mutex<[String: NSObject]> = Mutex([:])
-
 fileprivate extension UserDefaults {
 
     /// The value for the key, as stored when it is a property-list value and decoded from JSON otherwise, or `nil` when
@@ -81,20 +77,17 @@ fileprivate extension UserDefaults {
         }
     }
 
-    /// Calls the block after each write in this process that changes the key in the standard user defaults, for as long
-    /// as the process runs. It is static because `UserDefaults` isn't `Sendable`, so the observer can't capture an
-    /// instance, and reads `standard` afresh instead.
-    static func addObserver(forKey key: String, using block: @escaping @Sendable () -> Void) {
-        snapshots.withLock { $0[key] = UserDefaults.standard.object(forKey: key) as? NSObject }
-        // Posted synchronously, on the writing thread, after every write to any key.
-        _ = NotificationCenter.default.addObserver(forName: didChangeNotification, object: nil, queue: nil) { _ in
-            let differs: Bool = snapshots.withLock { snapshots in
-                let current: NSObject? = UserDefaults.standard.object(forKey: key) as? NSObject
-                guard current != snapshots[key] else { return false }
-                snapshots[key] = current
-                return true
-            }
-            if differs { block() }
-        }
+    /// Calls the block after each write in this process that changes the key in the standard user defaults, until the
+    /// observer it returns is released. It is static because `UserDefaults` isn't `Sendable`, so the observer reads
+    /// `standard` afresh instead of capturing an instance.
+    static func observer(forKey key: String, using block: @escaping @Sendable () -> Void) -> AnyCancellable {
+        // Posted synchronously, on the writing thread, after every write to any key. Comparing with what the key held
+        // before keeps writes to other keys from counting.
+        NotificationCenter.default.publisher(for: didChangeNotification)
+            .map { _ in UserDefaults.standard.object(forKey: key) as? NSObject }
+            .prepend(UserDefaults.standard.object(forKey: key) as? NSObject)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { _ in block() }
     }
 }

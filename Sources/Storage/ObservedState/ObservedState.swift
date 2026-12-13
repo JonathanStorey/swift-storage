@@ -1,14 +1,14 @@
+import Combine
 import Observation
 import SwiftUI
-import Synchronization
 
 /// Reads and writes a stored value through the closures it is given, like `Binding(get:set:)`, and makes every reader,
 /// such as a view's body, depend on it through Observation, so it works the same in views, models, tests and plain
 /// functions without being a `DynamicProperty`.
 ///
-/// Every wrapper with the same `id` shares one registrar, so a write through any of them reaches every reader of any of
-/// them. `watch` runs once, for the first wrapper with an `id`, to call `changed` whenever the value changes outside
-/// these wrappers.
+/// `watch` must call `changed` after every change the wrapper didn't make itself, including writes through other
+/// wrappers for the same value, since each wrapper tracks its own readers. The observer it returns lives as long as
+/// the last copy of the wrapper, so a view that SwiftUI rebuilds never piles them up.
 ///
 /// A public wrapper holds one and forwards to it, since the compiler takes `wrappedValue` only from inside the
 /// wrapper's own braces:
@@ -25,29 +25,20 @@ import Synchronization
 struct ObservedState<Value: Sendable>: Observable, Sendable {
 
     private let load: @Sendable () -> Value
-    /// Shared by every wrapper with the same `id`. A registrar is a struct around a shared reference, so every copy of
-    /// it, and of this wrapper, tracks the same readers.
-    private let registrar: ObservationRegistrar
+    /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
+    private let registrar: ObservationRegistrar = ObservationRegistrar()
     private let save: @Sendable (Value) -> Void
+    /// Stops the watch when the last copy of the wrapper goes away.
+    private var observer: AnyCancellable?
 
-    /// Creates a wrapper for the stored value that `id` names, read with `get` and written with `set`. Any hashable
-    /// value can be the id, such as a key or a URL, and ids of different types never match.
-    init<ID: Hashable & Sendable>(id: ID, get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
-                                  watch: (_ changed: @escaping @Sendable () -> Void) -> Void = { _ in }) {
+    /// Creates a wrapper for the value that `get` reads and `set` writes, which `watch` reports outside changes to.
+    init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
+         watch: (_ changed: @escaping @Sendable () -> Void) -> AnyCancellable) {
         self.load = get
         self.save = set
-        let (registrar, isNew): (ObservationRegistrar, Bool) = registrars.withLock { registrars in
-            if let existing: ObservationRegistrar = registrars[AnyHashable(id)] { return (existing, false) }
-            let created: ObservationRegistrar = ObservationRegistrar()
-            registrars[AnyHashable(id)] = created
-            return (created, true)
-        }
-        self.registrar = registrar
-        // Outside the lock, since `watch` can do anything.
-        if isNew {
-            let state: ObservedState = self
-            watch { state.changed() }
-        }
+        // A copy without the observer, so the observer doesn't keep itself alive.
+        let state: ObservedState = self
+        observer = watch { state.changed() }
     }
 
     /// The stored value. Reading it makes the reader depend on it, and setting it tells every reader.
@@ -66,11 +57,8 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
         Binding(get: { wrappedValue }, set: { wrappedValue = $0 })
     }
 
-    /// Tells every reader that the value changed outside these wrappers.
+    /// Tells every reader that the value changed outside this wrapper.
     private func changed() {
         registrar.withMutation(of: self, keyPath: \.wrappedValue) {}
     }
 }
-
-/// The registrar for each `id` in use.
-private let registrars: Mutex<[AnyHashable: ObservationRegistrar]> = Mutex([:])
