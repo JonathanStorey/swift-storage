@@ -20,7 +20,7 @@ import SwiftUI
 /// wrapper's own braces:
 ///
 /// ```swift
-/// @ObservedState private var stored: Value
+/// @ObservableBinding private var stored: Value
 ///
 /// public var wrappedValue: Value {
 ///     get { stored }
@@ -28,7 +28,7 @@ import SwiftUI
 /// }
 /// ```
 @propertyWrapper
-struct ObservedState<Value: Sendable>: Observable, Sendable {
+struct ObservableBinding<Value: Sendable>: Observable, Sendable {
 
     private let load: @Sendable () -> Value
     /// A struct around a shared reference, so every copy of the wrapper tracks the same readers.
@@ -52,14 +52,14 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
     /// or a Combine pipeline.
     mutating func watch<Changes: Publisher>(_ changes: Changes) where Changes.Failure == Never {
         // A copy without this observer, so the observer doesn't keep itself alive.
-        let state: ObservedState = self
+        let state: ObservableBinding = self
         observers.append(changes.sink { _ in state.changed() })
     }
 
     /// Tells every reader whenever the async sequence produces an element, such as an `AsyncStream` or, from iOS 26,
     /// `Observations`. Elements arrive through a task, so readers hear of them shortly after.
     mutating func watch<Changes: AsyncSequence & Sendable>(_ changes: Changes) where Changes.Failure == Never {
-        let state: ObservedState = self
+        let state: ObservableBinding = self
         let task: Task<Void, Never> = Task {
             for await _ in changes { state.changed() }
         }
@@ -92,7 +92,7 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
 
 // MARK: - Specific watches
 
-extension ObservedState {
+extension ObservableBinding {
 
     /// Tells every reader whenever the notification is posted in this process, from the object when one is given, on
     /// the posting thread, such as `NSUbiquitousKeyValueStore.didChangeExternallyNotification`.
@@ -103,7 +103,7 @@ extension ObservedState {
     /// Tells every reader whenever another process, such as a widget or app extension, posts the Darwin notification,
     /// which the writer posts with `notify_post(name)` after changing the value.
     mutating func watch(darwinNotification name: String) {
-        let state: ObservedState = self
+        let state: ObservableBinding = self
         var token: Int32 = 0
         guard notify_register_dispatch(name, &token, .global(qos: .utility), { _ in state.changed() }) == NOTIFY_STATUS_OK else { return }
         let registered: Int32 = token
@@ -121,7 +121,7 @@ extension ObservedState {
     mutating func watch(folderAt url: URL) {
         let descriptor: Int32 = open(url.path(percentEncoded: false), O_EVTONLY)
         guard descriptor >= 0 else { return }
-        let state: ObservedState = self
+        let state: ObservableBinding = self
         let source: any DispatchSourceFileSystemObject = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .global(qos: .utility))
         source.setEventHandler { state.changed() }
         source.setCancelHandler { close(descriptor) }
@@ -131,7 +131,7 @@ extension ObservedState {
 
     /// Tells every reader every interval, for a value that changes with time, such as "5 minutes ago".
     mutating func watch(every interval: Duration, tolerance: Duration? = nil) {
-        let state: ObservedState = self
+        let state: ObservableBinding = self
         let task: Task<Void, Never> = Task {
             while true {
                 do { try await Task.sleep(for: interval, tolerance: tolerance) } catch { return }

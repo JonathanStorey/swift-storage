@@ -16,11 +16,11 @@ public import SwiftUI
 @propertyWrapper
 public struct UserStorage<Value: Codable & Sendable>: Sendable {
 
-    @ObservedState private var stored: Value
+    @ObservableBinding private var stored: Value
 
     /// Creates storage for the key that returns the default value until something is stored.
     public init(wrappedValue: Value, _ key: String) {
-        _stored = ObservedState(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
+        _stored = ObservableBinding(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
                                 set: { UserDefaults.standard.set(encoding: $0, forKey: key) })
         _stored.watch(UserDefaults.changes(forKey: key))
     }
