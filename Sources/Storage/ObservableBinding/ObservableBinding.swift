@@ -107,14 +107,17 @@ struct ObservableBinding<Value: Sendable>: Observable, Sendable {
         })
     }
 
-    /// Tells every reader that the value changed outside this wrapper, at once without a transaction, and in it on the
-    /// main actor shortly after, since SwiftUI animates only changes made there.
+    /// Tells every reader that the value changed outside this wrapper. Without a transaction it happens at once, in
+    /// whatever transaction the change arrived in, so a `withAnimation` around the cause applies. With one it happens in
+    /// the wrapper's transaction on the main actor, at once when already there, and shortly after otherwise, since
+    /// SwiftUI animates only changes made there. View modifiers such as `.animation(_:value:)` apply either way.
     private func changed() {
         guard let transaction else { return registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
         let state: ObservableBinding = self
-        Task { @MainActor in
+        let notify: @MainActor @Sendable () -> Void = {
             withTransaction(transaction()) { state.registrar.withMutation(of: state, keyPath: \.wrappedValue) {} }
         }
+        if Thread.isMainThread { MainActor.assumeIsolated(notify) } else { Task { @MainActor in notify() } }
     }
 }
 
