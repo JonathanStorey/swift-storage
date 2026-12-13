@@ -19,6 +19,9 @@ private let cachedStore: Mutex<Int> = Mutex(0)
 /// A store that changes without telling anyone, for the stale cache test.
 private let silentStore: Mutex<Int> = Mutex(0)
 
+/// The store for the uncached test, changed without a refresh.
+private let uncachedStore: Mutex<Int> = Mutex(0)
+
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
@@ -61,6 +64,13 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         cachedStore.withLock { $0 = 9 }
         subject.send()
         #expect(state.wrappedValue == 9)
+    }
+
+    @Test func uncachedReadsGetEveryTime() {
+        let state: ObservableBinding<Int> = ObservableBinding(get: { uncachedStore.withLock { $0 } }, set: { _ in }, cached: false)
+        #expect(state.wrappedValue == 0)
+        uncachedStore.withLock { $0 = 4 }
+        #expect(state.wrappedValue == 4)
     }
 
     @Test func staleCacheStopsDebugBuilds() async {

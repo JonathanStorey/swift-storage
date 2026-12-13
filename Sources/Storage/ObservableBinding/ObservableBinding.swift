@@ -47,10 +47,12 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// Creates a wrapper for the value that `get` reads and `set` writes, whose changes from refreshes and from its
     /// binding animate when an animation is given, the way `Binding.animation(_:)` animates a binding's changes.
     ///
-    /// When `cached`, it calls `get` only after a refresh, and keeps what it read or was set in between, which is
-    /// correct only when its refreshes report every change the wrapper doesn't make itself.
+    /// When `cached`, as it is unless told otherwise, it calls `get` only after a refresh, and keeps what it read or was
+    /// set in between, which is correct only when its refreshes report every change the wrapper doesn't make itself.
+    /// Pass `false` when `get` computes its value from something else, such as the time or another `@Observable`
+    /// value, which then stays tracked.
     public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void, animation: Animation? = nil,
-                cached: Bool = false) {
+                cached: Bool = true) {
         guard let animation: Animation else {
             self.init(get: get, set: set, transaction: nil, cached: cached)
             return
@@ -62,11 +64,13 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// binding happen in the transaction, which is made on the main actor each time because `Transaction` isn't
     /// `Sendable`.
     ///
-    /// When `cached`, it calls `get` only after a refresh, and keeps what it read or was set in between, which is
-    /// correct only when its refreshes report every change the wrapper doesn't make itself. Debug builds still call
+    /// When `cached`, as it is unless told otherwise, it calls `get` only after a refresh, and keeps what it read or was
+    /// set in between, which is correct only when its refreshes report every change the wrapper doesn't make itself.
+    /// Pass `false` when `get` computes its value from something else, such as the time or another `@Observable`
+    /// value, which then stays tracked. Debug builds still call
     /// `get` on every read of an `Equatable` value, and stop when it differs from the cache.
     public init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
-                transaction: (@MainActor @Sendable () -> Transaction)?, cached: Bool = false) {
+                transaction: (@MainActor @Sendable () -> Transaction)?, cached: Bool = true) {
         self.load = get
         self.save = set
         self.transaction = transaction
