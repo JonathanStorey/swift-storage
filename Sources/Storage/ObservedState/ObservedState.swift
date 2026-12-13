@@ -1,4 +1,5 @@
 import Combine
+import Foundation
 import Observation
 import SwiftUI
 
@@ -6,8 +7,9 @@ import SwiftUI
 /// such as a view's body, depend on it through Observation, so it works the same in views, models, tests and plain
 /// functions without being a `DynamicProperty`.
 ///
-/// `watch` must call `changed` after every change the wrapper didn't make itself, including writes through other
-/// wrappers for the same value, since each wrapper tracks its own readers. The observer it returns lives as long as
+/// With only `get` and `set` it is complete for a value that changes only through it and its copies. When the value
+/// can change elsewhere, including through another wrapper for the same value, since each wrapper tracks its own
+/// readers, call `watch` once, right after creating it, with what reports those changes. The watch lives as long as
 /// the last copy of the wrapper, so a view that SwiftUI rebuilds never piles them up.
 ///
 /// A public wrapper holds one and forwards to it, since the compiler takes `wrappedValue` only from inside the
@@ -29,17 +31,25 @@ struct ObservedState<Value: Sendable>: Observable, Sendable {
     private let registrar: ObservationRegistrar = ObservationRegistrar()
     private let save: @Sendable (Value) -> Void
     /// Stops the watch when the last copy of the wrapper goes away. `AnyCancellable` isn't marked `Sendable`, but this
-    /// is only ever written once, in `init`, and never read, so no two threads can touch it.
+    /// is only written by `watch`, which is `mutating` and so has the copy to itself, and is never read.
     nonisolated(unsafe) private var observer: AnyCancellable?
 
-    /// Creates a wrapper for the value that `get` reads and `set` writes, which `watch` reports outside changes to.
-    init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void,
-         watch: (_ changed: @escaping @Sendable () -> Void) -> AnyCancellable) {
+    /// Creates a wrapper for the value that `get` reads and `set` writes.
+    init(get: @escaping @Sendable () -> Value, set: @escaping @Sendable (Value) -> Void) {
         self.load = get
         self.save = set
+    }
+
+    /// Tells every reader whenever the publisher publishes, for a value that can change outside this wrapper.
+    mutating func watch<Changes: Publisher>(_ changes: Changes) where Changes.Failure == Never {
         // A copy without the observer, so the observer doesn't keep itself alive.
         let state: ObservedState = self
-        observer = watch { state.changed() }
+        observer = changes.sink { _ in state.changed() }
+    }
+
+    /// Tells every reader whenever the notification is posted, for a value that can change outside this wrapper.
+    mutating func watch(_ name: Notification.Name, object: AnyObject? = nil) {
+        watch(NotificationCenter.default.publisher(for: name, object: object))
     }
 
     /// The stored value. Reading it makes the reader depend on it, and setting it tells every reader.

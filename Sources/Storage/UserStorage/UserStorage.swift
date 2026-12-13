@@ -21,8 +21,8 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
     /// Creates storage for the key that returns the default value until something is stored.
     public init(wrappedValue: Value, _ key: String) {
         _stored = ObservedState(get: { UserDefaults.standard.object(Value.self, forKey: key) ?? wrappedValue },
-                                set: { UserDefaults.standard.set(encoding: $0, forKey: key) },
-                                watch: { changed in UserDefaults.observer(forKey: key, using: changed) })
+                                set: { UserDefaults.standard.set(encoding: $0, forKey: key) })
+        _stored.watch(UserDefaults.changes(forKey: key))
     }
 
     /// Creates storage for the key that returns `nil` until something is stored.
@@ -77,10 +77,10 @@ fileprivate extension UserDefaults {
         }
     }
 
-    /// Calls the block after each write in this process that changes the key in the standard user defaults, until the
-    /// observer it returns is released. It is static because `UserDefaults` isn't `Sendable`, so the observer reads
-    /// `standard` afresh instead of capturing an instance.
-    static func observer(forKey key: String, using block: @escaping @Sendable () -> Void) -> AnyCancellable {
+    /// Publishes what the key in the standard user defaults holds after each write in this process that changes it.
+    /// It is static because `UserDefaults` isn't `Sendable`, so it reads `standard` afresh instead of capturing an
+    /// instance.
+    static func changes(forKey key: String) -> some Publisher<NSObject?, Never> {
         // Posted synchronously, on the writing thread, after every write to any key. Comparing with what the key held
         // before keeps writes to other keys from counting.
         NotificationCenter.default.publisher(for: didChangeNotification)
@@ -88,6 +88,5 @@ fileprivate extension UserDefaults {
             .prepend(UserDefaults.standard.object(forKey: key) as? NSObject)
             .removeDuplicates()
             .dropFirst()
-            .sink { _ in block() }
     }
 }
