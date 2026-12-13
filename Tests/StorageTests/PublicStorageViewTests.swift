@@ -20,7 +20,7 @@ private struct PostLikes: View {
             Text("\(others.count + (mine == nil ? 0 : 1)) likes")
             Button("Like") { $mine.wrappedValue = Like(emoji: "👍", score: 1) }
             if case .error(let error) = $others { Text(error.localizedDescription) }
-            if case .loading = _mine.status { ProgressView() }
+            if case .syncing = _mine.status { ProgressView() }
             Text("\(top.count) \(defaultCollection.count)")
         }
         .refreshable { await _others.refresh() }

@@ -85,8 +85,7 @@ Your latest edit is sent after 500 ms without another edit. Transient failures r
 | Status | Meaning |
 | --- | --- |
 | `.synced` | Nothing is pending and the last refresh succeeded. |
-| `.loading` | A refresh is under way. |
-| `.syncing` | Your edit is waiting for the debounce, in flight, or scheduled for another attempt. |
+| `.syncing` | Your edit is waiting for the debounce, in flight, or scheduled for another attempt, or a refresh is under way. |
 | `.offline` | Your edit is waiting for a connection. `mine` already shows it. |
 | `.error(let error)` | A write or the last refresh needs attention. A queued edit remains for retry. |
 

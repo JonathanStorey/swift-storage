@@ -85,11 +85,11 @@ final class PublicStorageSync<Element: Codable> {
     }
 
     /// The state of the list `query` reads, or of the account's own contribution when `nil`: a write needing attention
-    /// or a failed refresh first, then a write waiting, then a refresh under way.
+    /// or a failed refresh first, then a write waiting offline, then a write waiting or a refresh under way.
     func status(of query: Query?) -> PublicStorageStatus {
         if let error = writeError ?? refreshErrors[query] { return .error(error) }
         if draft != nil { return isOffline ? .offline : .syncing }
-        return refreshTasks[query] != nil ? .loading : .synced
+        return refreshTasks[query] != nil ? .syncing : .synced
     }
 
     /// Every other account's contribution, as `query` lists them, or as the view last kept them in `cached`.
