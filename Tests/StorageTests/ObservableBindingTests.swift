@@ -19,6 +19,9 @@ private let cachedStore: Mutex<Int> = Mutex(0)
 /// A store that changes without telling anyone, for the stale cache test.
 private let silentStore: Mutex<Int> = Mutex(0)
 
+/// The store for the concurrent `withLock` test.
+private let lockedStore: Mutex<Int> = Mutex(0)
+
 /// A wrapper with nothing stored, for refreshing alone.
 private func emptyState() -> ObservableBinding<Int> {
     ObservableBinding(get: { 0 }, set: { _ in })
@@ -61,6 +64,16 @@ private func change(of state: ObservableBinding<Int>, after trigger: () -> Void)
         cachedStore.withLock { $0 = 9 }
         subject.send()
         #expect(state.wrappedValue == 9)
+    }
+
+    @Test func withLockKeepsConcurrentChanges() async {
+        let state: ObservableBinding<Int> = ObservableBinding(get: { lockedStore.withLock { $0 } },
+                                                              set: { value in lockedStore.withLock { $0 = value } })
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<100 { group.addTask { state.withLock { $0 += 1 } } }
+        }
+        #expect(state.wrappedValue == 100)
+        #expect(lockedStore.withLock { $0 } == 100)
     }
 
     @Test func staleCacheStopsDebugBuilds() async {

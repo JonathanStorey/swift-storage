@@ -93,18 +93,34 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     // MARK: Value
 
     /// The stored value. Reading it makes the reader depend on it, and setting it tells every reader, unless the value
-    /// is `Equatable` and equal to what is stored.
+    /// is `Equatable` and equal to what is stored. Use `withLock` to change it based on what it holds, such as appending.
     public var wrappedValue: Value {
         get {
             registrar.access(self, keyPath: \.wrappedValue)
             return current
         }
         nonmutating set {
-            defer { cache.value.withLock { $0 = newValue } }
-            // An equal value is still saved, but readers aren't told, as `@Observable` does since Swift 6.2.
-            if (newValue as? any Equatable)?.isEqual(to: current) == true { return save(newValue) }
-            registrar.withMutation(of: self, keyPath: \.wrappedValue) { save(newValue) }
+            withLock { $0 = newValue }
         }
+    }
+
+    /// Changes the value in place while no other write through this wrapper or its copies can slip in between, such as
+    /// `withLock { $0.append(item) }`, and tells every reader once, unless the value is `Equatable` and unchanged.
+    ///
+    /// The body must not write through this wrapper, which would wait for itself.
+    public func withLock<Result, Failure: Error>(_ body: (inout Value) throws(Failure) -> Result) throws(Failure) -> Result {
+        let (result, isChanged): (Result, Bool) = try cache.writing.withLock { () throws(Failure) -> (Result, Bool) in
+            let old: Value = current
+            var value: Value = old
+            let result: Result = try body(&value)
+            // An equal value is still saved, but readers aren't told, as `@Observable` does since Swift 6.2.
+            let isChanged: Bool = (value as? any Equatable)?.isEqual(to: old) != true
+            save(value)
+            cache.value.withLock { $0 = value }
+            return (result, isChanged)
+        }
+        if isChanged { registrar.withMutation(of: self, keyPath: \.wrappedValue) {} }
+        return result
     }
 
     /// The stored value, from the cache, calling `get` only when a refresh has emptied it, without making the reader
@@ -113,9 +129,13 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
         cache.value.withLock { cached in
             if let cached: Value {
                 #if DEBUG
-                // Debug builds check the cache against the store, to catch a change that no refresh reported.
-                if let cached = cached as? any Equatable, !cached.isEqual(to: load()) {
-                    assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
+                // Debug builds check the cache against the store, to catch a change that no refresh reported, but not
+                // while a write is under way, when the store is briefly ahead of the cache.
+                if let cached = cached as? any Equatable, cache.writing.try() {
+                    defer { cache.writing.unlock() }
+                    if !cached.isEqual(to: load()) {
+                        assertionFailure("ObservableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")
+                    }
                 }
                 #endif
                 return cached
@@ -156,6 +176,9 @@ public struct ObservableBinding<Value: Sendable>: Observable, Sendable {
     /// The value last read or written, in a reference so every copy of the wrapper shares it.
     private final class Cache: Sendable {
         let value: Mutex<Value?> = Mutex(nil)
+        /// Held for a whole write, so writes through the wrapper happen one at a time. It is a separate lock from
+        /// `value` because saving can report a change synchronously, which empties `value`.
+        let writing: NSLock = NSLock()
     }
 }
 

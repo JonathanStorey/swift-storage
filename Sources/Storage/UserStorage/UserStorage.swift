@@ -42,6 +42,12 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
     public var projectedValue: Binding<Value> {
         $stored
     }
+
+    /// Changes the value in place while no other write through this wrapper can slip in between, such as
+    /// `_recent.withLock { $0.append(item) }`.
+    public func withLock<Result, Failure: Error>(_ body: (inout Value) throws(Failure) -> Result) throws(Failure) -> Result {
+        try _stored.withLock(body)
+    }
 }
 
 extension UserDefaults {
