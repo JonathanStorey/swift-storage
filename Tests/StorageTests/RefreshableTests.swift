@@ -1,4 +1,7 @@
 import Combine
+#if os(macOS)
+import AppKit
+#endif
 import Darwin
 import notify
 import Foundation
@@ -194,8 +197,6 @@ private func change(of state: Refreshable<Int>, after trigger: () -> Void) async
 }
 
 #if os(macOS)
-import AppKit
-
 /// The package's cross-platform names for the app's lifecycle.
 @MainActor struct AppLifecycleNameTests {
 
