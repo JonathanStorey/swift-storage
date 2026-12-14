@@ -2,13 +2,6 @@ import CloudKit
 import Foundation
 import Observation
 import os
-#if os(macOS)
-import AppKit
-#elseif os(watchOS)
-import WatchKit
-#else
-import UIKit
-#endif
 
 @MainActor @Observable
 final class PublicStorageSync<Element: Codable> {
@@ -95,7 +88,7 @@ final class PublicStorageSync<Element: Codable> {
             logFailure(error, during: "Preparing public storage")
         }
         accountObserver = observePublicStorage(.CKAccountChanged) { [weak self] in await self?.accountChanged() }
-        activationObserver = observePublicStorage(appDidBecomeActive) { [weak self] in self?.refreshStarted() }
+        activationObserver = observePublicStorage(.appDidBecomeActive) { [weak self] in self?.refreshStarted() }
     }
 
     isolated deinit {
@@ -357,17 +350,6 @@ final class PublicStorageSync<Element: Codable> {
     /// The folder in the app's folder holding every collection's outbox, as `<storage key>.json`.
     static var outboxes: String { "PublicStorage" }
 }
-
-/// Posted when the app becomes active, on each platform.
-@MainActor private let appDidBecomeActive: Notification.Name = {
-    #if os(macOS)
-    NSApplication.didBecomeActiveNotification
-    #elseif os(watchOS)
-    WKApplication.didBecomeActiveNotification
-    #else
-    UIApplication.didBecomeActiveNotification
-    #endif
-}()
 
 /// Runs `onChange` on the main actor each time the notification is posted.
 private func observePublicStorage(
