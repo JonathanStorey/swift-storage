@@ -32,12 +32,14 @@ final class PublicStorageSync<Element: Codable> {
         var unassigned: Draft?
     }
 
-    /// What a view keeps to show at once when its scene returns: the list it shows, or the account's own contribution
-    /// and its draft.
-    private struct Snapshot: Codable {
-        var others: [Entry]?
+    /// What CloudKit last confirmed, kept in the caches folder so a later launch, or a new window, shows it at once,
+    /// before its first refresh. It is `@unchecked Sendable` for the same reason as `Outbox`.
+    private struct Kept: Codable, @unchecked Sendable {
+        /// Each list, by its query's name.
+        var lists: [String: [Entry]] = [:]
+        /// The account whose own contribution `own` is, so another account's is never shown.
+        var account: String?
         var own: Entry?
-        var draft: Draft?
     }
 
     typealias Query = PublicStorageCloud<Element>.Query
@@ -57,12 +59,19 @@ final class PublicStorageSync<Element: Codable> {
     /// The drafts waiting to be sent, kept in the app's folder as `PublicStorage/<storage key>.json`. FileStorage tells
     /// observers of each change itself.
     @ObservationIgnored @FileStorage private var outbox: Outbox
+    /// What CloudKit last confirmed, as `PublicStorage/<storage key>.json` in the caches folder. FileStorage tells
+    /// observers of each change itself.
+    @ObservationIgnored @FileStorage private var kept: Kept
+    /// What a property has asked for, the lists by their queries and the account's own contribution as `nil`, which
+    /// each refresh again when the app becomes active.
+    @ObservationIgnored private var started: Set<Query?> = []
     /// The account's own edit waiting to be sent: one made before the account was known, which is always the newer,
     /// or else the account's draft.
     private var draft: Draft? { outbox.unassigned ?? PublicStorageRegistry.shared.account.flatMap { outbox.drafts[$0] } }
     private var refreshTasks: [Query?: Task<Void, Never>] = [:]
     @ObservationIgnored private var wakeup: Task<Void, Never>?
     @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var accountGeneration = 0
     @ObservationIgnored private var confirmedRevision = 0
     @ObservationIgnored private var retryCount = 0
@@ -71,17 +80,20 @@ final class PublicStorageSync<Element: Codable> {
     init(cloud: PublicStorageCloud<Element>) {
         self.cloud = cloud
         _outbox = FileStorage(wrappedValue: Outbox(key: cloud.identity), "\(Self.outboxes)/\(cloud.storageKey)")
+        _kept = FileStorage(wrappedValue: Kept(), "\(Self.outboxes)/\(cloud.storageKey)", .caches)
         do {
             _ = try cloud.schema()
         } catch {
             writeError = error
             logFailure(error, during: "Preparing public storage")
         }
+        accountObserver = observePublicStorage(.CKAccountChanged) { [weak self] in await self?.accountChanged() }
+        activationObserver = observePublicStorage(.appDidBecomeActive) { [weak self] in self?.refreshStarted() }
     }
 
     isolated deinit {
         wakeup?.cancel()
-        if let accountObserver { NotificationCenter.default.removeObserver(accountObserver) }
+        for observer in [accountObserver, activationObserver].compactMap(\.self) { NotificationCenter.default.removeObserver(observer) }
     }
 
     /// The state of the list `query` reads, or of the account's own contribution when `nil`: a write needing attention
@@ -92,46 +104,24 @@ final class PublicStorageSync<Element: Codable> {
         return refreshTasks[query] != nil ? .syncing : .synced
     }
 
-    /// Every other account's contribution, as `query` lists them, or as the view last kept them in `cached`.
-    func others(for query: Query, cached: Data) -> [Element] {
-        (lists[query] ?? Self.snapshot(cached)?.others ?? []).map(\.value)
+    /// Every other account's contribution, as `query` lists them, or as an earlier refresh kept them.
+    func others(for query: Query) -> [Element] {
+        (lists[query] ?? kept.lists[query.name] ?? []).map(\.value)
     }
 
-    /// The account's own contribution with its draft applied, or as the view last kept it in `cached`.
-    func mine(cached: Data) -> Element? {
+    /// The account's own contribution with its draft applied, or as an earlier refresh kept it for the same account.
+    func mine() -> Element? {
         if let draft { return draft.value }
         if isOwnKnown { return own?.value }
-        let snapshot: Snapshot? = Self.snapshot(cached)
-        return snapshot?.draft.map(\.value) ?? snapshot?.own?.value
+        let kept: Kept = kept
+        return kept.account != nil && kept.account == PublicStorageRegistry.shared.account ? kept.own?.value : nil
     }
 
-    /// What the view reading `query`, or the account's own contribution when `nil`, keeps for its scene.
-    func snapshot(for query: Query?) -> Data? {
-        let snapshot: Snapshot
-        if let query {
-            guard let others = lists[query] else { return nil }
-            snapshot = Snapshot(others: others)
-        } else {
-            guard isOwnKnown || draft != nil else { return nil }
-            snapshot = Snapshot(own: own, draft: draft)
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        return try? encoder.encode(snapshot)
-    }
-
-    /// Starts from what the view kept in `cached` until a refresh replaces it, and follows account changes.
-    func restore(_ cached: Data, for query: Query?) {
-        if let snapshot = Self.snapshot(cached) {
-            if let query, lists[query] == nil, let others = snapshot.others { lists[query] = others }
-            if query == nil, !isOwnKnown, let kept = snapshot.own {
-                own = kept
-                isOwnKnown = true
-            }
-        }
-        if accountObserver == nil {
-            accountObserver = observePublicStorageAccount { [weak self] in await self?.accountChanged() }
-        }
+    /// Reads the list `query` lists, or the account's own contribution when `nil`, the first time a property asks for
+    /// it, and marks it to read again each time the app becomes active.
+    func start(_ query: Query?) {
+        guard started.insert(query).inserted else { return }
+        Task { await refresh(query) }
     }
 
     /// Queues `value` as the account's contribution, or its deletion when `nil`, and keeps it on disk at once. Before
@@ -177,8 +167,9 @@ final class PublicStorageSync<Element: Codable> {
         }
     }
 
-    private static func snapshot(_ cached: Data) -> Snapshot? {
-        cached.isEmpty ? nil : try? JSONDecoder().decode(Snapshot.self, from: cached)
+    /// Reads again everything a property has asked for, since the app may have been away from the network.
+    private func refreshStarted() {
+        for query in started { Task { await refresh(query) } }
     }
 
     private func load(_ query: Query?, generation: Int) async {
@@ -205,11 +196,14 @@ final class PublicStorageSync<Element: Codable> {
             if revision == confirmedRevision {
                 own = read
                 isOwnKnown = true
+                kept.account = account
+                kept.own = read
             }
             if let query {
                 let others: [Entry] = try await cloud.others(account: account, query: query)
                 guard generation == accountGeneration else { return }
                 lists[query] = others
+                kept.lists[query.name] = others
                 publicStorageLogger.debug("CloudKit refresh succeeded. Contributions: \(others.count, privacy: .public)")
             }
             isOffline = false
@@ -244,6 +238,7 @@ final class PublicStorageSync<Element: Codable> {
         PublicStorageRegistry.shared.account = nil
         own = nil
         isOwnKnown = false
+        kept = Kept()
         writeError = nil
         // Each list left out the old account's own contribution, and lists the new one's.
         let queries: [Query] = Array(lists.keys)
@@ -356,10 +351,11 @@ final class PublicStorageSync<Element: Codable> {
     static var outboxes: String { "PublicStorage" }
 }
 
-private func observePublicStorageAccount(
-    _ onChange: @escaping @MainActor @Sendable () async -> Void
+/// Runs `onChange` on the main actor each time the notification is posted.
+private func observePublicStorage(
+    _ name: Notification.Name, _ onChange: @escaping @MainActor @Sendable () async -> Void
 ) -> any NSObjectProtocol {
-    NotificationCenter.default.addObserver(forName: .CKAccountChanged, object: nil, queue: nil) { _ in
+    NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
         Task { await onChange() }
     }
 }

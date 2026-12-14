@@ -50,8 +50,16 @@ call adds to the ones before, and lasts as long as the wrapper.
 | `refresh(onDarwinNotification: "com.app.scores")` | Another process, such as a widget, calls `notify_post` with the name |
 | `refresh(onFolderAt: url)` | An item in the folder is added, removed, renamed or replaced |
 | `refresh(every: .seconds(60), tolerance:)` | The interval passes, for values that change with time |
+| `refresh(on: .appDidBecomeActive)` | The app becomes active again, on any platform |
+| `refresh(onNetworkChange: NWPathMonitor())` | The network becomes usable or unusable |
 | `refresh(onLinesFrom: url, session:)` | A server streaming its response sends a line |
 | `refresh(onMessagesFrom: webSocketTask)` | A resumed web socket receives a message |
+
+Apple posts many useful signals as notifications, which `refresh(on:)` takes as they are: `.NSCalendarDayChanged` at
+midnight, `.NSSystemTimeZoneDidChange`, `NSLocale.currentLocaleDidChangeNotification`, `.NSUbiquityIdentityDidChange`,
+`.CKAccountChanged`, `NSUbiquitousKeyValueStore.didChangeExternallyNotification` and
+`.NSProcessInfoPowerStateDidChange`. The package adds `.appDidBecomeActive` and `.appWillResignActive`, under one name
+on every platform.
 
 These tell readers that something changed, and `get` reads the store again. When the news is the new value itself,
 such as a price from a server, use the `from:` forms instead. Each saves every value through `set`, then tells readers:

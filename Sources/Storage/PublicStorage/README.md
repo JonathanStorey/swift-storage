@@ -75,8 +75,8 @@ sortable when it is first saved. Before release, check that it is sortable when 
 
 ## Refresh and write status
 
-PublicStorage refreshes on the first view update, when the collection key changes, when the scene returns to
-`.active`, and when the iCloud account changes. Each refresh reads your own contribution by its name, which shows at
+PublicStorage refreshes the first time a property is read, whenever the app becomes active, and when the iCloud
+account changes. Each refresh reads your own contribution by its name, which shows at
 once, and a list’s query, which can lag a new save by several seconds. Call `await _others.refresh()` to reload
 manually and give a waiting write another try.
 
@@ -101,9 +101,22 @@ Your latest edit is sent after 500 ms without another edit. Transient failures r
   refresh finds no one signed in does it produce `.error` with CloudKit’s `notAuthenticated` error. The edit stays
   queued until someone signs in.
 - An account switch keeps the previous account’s drafts queued under that original account.
-- A small `SceneStorage` snapshot restores what each property showed for a returning scene. Windows showing the same
-  collection share the live collection and write queue while the app is running. A fresh window opened offline
-  can show previously confirmed records when a scene snapshot or live collection is available.
+- What CloudKit last confirmed is kept in the caches folder, as `PublicStorage/<digest>.json`, so a new window or a
+  later launch shows it at once, even offline, until its first refresh. Your own contribution is kept only for the
+  account it belongs to. Windows showing the same collection share the live collection and write queue while the app
+  is running.
+
+## In a view or a model
+
+`@PublicStorage` isn't a `DynamicProperty`, so it works outside views too. In an `@Observable` class, mark it
+`@ObservationIgnored`, which hands its observation to `@PublicStorage` rather than turning it off:
+
+```swift
+@Observable final class PostModel {
+    @ObservationIgnored @PublicStorage("post-123") var others: [Like]
+    @ObservationIgnored @PublicStorage("post-123") var mine: Like?
+}
+```
 
 ## Sending waiting edits at launch
 

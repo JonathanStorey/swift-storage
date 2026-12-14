@@ -2,6 +2,7 @@ public import Combine
 import Darwin
 import notify
 import Dispatch
+public import Network
 public import Foundation
 public import Observation
 public import SwiftUI
@@ -267,6 +268,23 @@ extension Refreshable {
         source.setCancelHandler { close(descriptor) }
         source.resume()
         observers.append(AnyCancellable { source.cancel() })
+    }
+
+    /// Tells every reader whenever the network the monitor watches goes from usable to unusable or back, such as a value
+    /// that shows a cached copy while offline, as in `refresh(onNetworkChange: NWPathMonitor())`. Pass a monitor made for
+    /// one kind of interface, such as `NWPathMonitor(requiredInterfaceType: .wifi)`, to follow only that one. The monitor
+    /// starts here and stops with the wrapper.
+    public mutating func refresh(onNetworkChange monitor: NWPathMonitor) {
+        let state: Refreshable = self
+        let task: Task<Void, Never> = Task {
+            // The first path is the network as it is now, which is no change.
+            var last: NWPath.Status?
+            for await path in monitor where path.status != last {
+                if last != nil { state.changed() }
+                last = path.status
+            }
+        }
+        observers.append(AnyCancellable { task.cancel() })
     }
 
     /// Tells every reader every interval, for a value that changes with time, such as "5 minutes ago".

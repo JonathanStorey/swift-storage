@@ -1,4 +1,7 @@
 import Combine
+#if os(macOS)
+import AppKit
+#endif
 import Darwin
 import notify
 import Foundation
@@ -157,6 +160,12 @@ private func change(of state: Refreshable<Int>, after trigger: () -> Void) async
         await change(of: state) { NotificationCenter.default.post(name: name, object: nil) }
     }
 
+    @Test func refreshOnAppDidBecomeActive() async {
+        var state: Refreshable<Int> = emptyState()
+        state.refresh(on: .appDidBecomeActive)
+        await change(of: state) { NotificationCenter.default.post(name: .appDidBecomeActive, object: nil) }
+    }
+
     @Test func refreshOnDarwinNotification() async {
         var state: Refreshable<Int> = emptyState()
         let name: String = "StorageTests.\(UUID().uuidString)"
@@ -186,3 +195,14 @@ private func change(of state: Refreshable<Int>, after trigger: () -> Void) async
         await change(of: state) {}
     }
 }
+
+#if os(macOS)
+/// The package's cross-platform names for the app's lifecycle.
+@MainActor struct AppLifecycleNameTests {
+
+    @Test func appLifecycleNamesAreThePlatformsOwn() {
+        #expect(Notification.Name.appDidBecomeActive == NSApplication.didBecomeActiveNotification)
+        #expect(Notification.Name.appWillResignActive == NSApplication.willResignActiveNotification)
+    }
+}
+#endif
