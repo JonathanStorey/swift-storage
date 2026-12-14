@@ -36,7 +36,7 @@ public struct UserStorage<Value: Codable & Sendable>: Sendable {
     /// on a value of 4 MB or more.
     public var wrappedValue: Value {
         get { stored }
-        nonmutating set { stored = newValue }
+        nonmutating set { withLock { $0 = newValue } }
     }
 
     /// A binding to the value, for controls such as `TextField` and `Toggle`.

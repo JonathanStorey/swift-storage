@@ -125,6 +125,31 @@ extension Note: FileRepresentable {
         }
     }
 
+    @Test func writeThroughOneWrapperNotifiesAnother() async {
+        let path: String = UUID().uuidString
+        let reader: FileStorage<Int?> = FileStorage(path, .temp)
+        let writer: FileStorage<Int?> = FileStorage(path, .temp)
+        await confirmation { changed in
+            withObservationTracking({ _ = reader.wrappedValue }, onChange: { changed() })
+            writer.wrappedValue = 1
+        }
+        #expect(reader.wrappedValue == 1)
+    }
+
+    @Test func withLockKeepsConcurrentChangesAcrossWrappers() async {
+        let path: String = UUID().uuidString
+        let first: FileStorage<Int> = FileStorage(wrappedValue: 0, path, .temp)
+        let second: FileStorage<Int> = FileStorage(wrappedValue: 0, path, .temp)
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<100 {
+                let storage: FileStorage<Int> = index.isMultiple(of: 2) ? first : second
+                group.addTask { storage.withLock { $0 += 1 } }
+            }
+        }
+        #expect(first.wrappedValue == 100)
+        #expect(second.wrappedValue == 100)
+    }
+
     @Test func wrappedValueIsDefaultWhenNothingIsStored() {
         #expect(FileStorage(wrappedValue: 7, UUID().uuidString, .temp).wrappedValue == 7)
     }
