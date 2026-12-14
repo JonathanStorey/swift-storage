@@ -51,40 +51,42 @@ extension Optional: PublicStorageValue where Wrapped: Codable {
 /// and type share one queue of writes, in every window.
 ///
 /// Without a key, such as `@PublicStorage private var mine: Like?`, the property reads the type's default collection.
+///
+/// It isn't a `DynamicProperty`, so it works the same in a view and in an `@Observable` model, marked
+/// `@ObservationIgnored` there. The first read starts loading, and every read thing loads again when the app becomes
+/// active.
 @MainActor @propertyWrapper
-public struct PublicStorage<Value: PublicStorageValue>: DynamicProperty {
+public struct PublicStorage<Value: PublicStorageValue> {
     typealias Query = PublicStorageCloud<Value.Element>.Query
 
-    @Environment(\.scenePhase) private var scenePhase
-    @SceneStorage private var data: Data
-    @State private var viewState = ViewState()
-
-    private let cloud: PublicStorageCloud<Value.Element>
+    /// The collection's queue of writes and what it read, shared by every property of the same key and type.
+    private let sync: PublicStorageSync<Value.Element>
     /// The list this reads, or `nil` for the account's own contribution.
     private let query: Query?
     /// The value: the list, or the account's own contribution.
-    private let read: @MainActor (PublicStorageSync<Value.Element>, Data) -> Value
+    private let read: @MainActor (PublicStorageSync<Value.Element>) -> Value
     /// `$`: the status for a list, or a `Binding` for the account's own contribution.
-    private let project: @MainActor (PublicStorageSync<Value.Element>, Binding<Data>) -> Value.Projection
+    private let project: @MainActor (PublicStorageSync<Value.Element>) -> Value.Projection
 
     public var wrappedValue: Value {
-        read(sync, data)
+        sync.start(query)
+        return read(sync)
     }
 
     public var projectedValue: Value.Projection {
-        project(sync, $data)
+        sync.start(query)
+        return project(sync)
     }
 
     /// The state of the account's own contribution, and of the list this reads.
     public var status: PublicStorageStatus {
-        sync.status(of: query)
+        sync.start(query)
+        return sync.status(of: query)
     }
 
     /// Reads the collection again, and gives a waiting write another try.
     public func refresh() async {
-        sync.restore(data, for: query)
         await sync.refresh(query)
-        Self.keep(sync, query, in: $data)
     }
 
     /// Sends the account's own edits to every collection of `Value.Element` still waiting on this device, such as likes
@@ -95,10 +97,7 @@ public struct PublicStorage<Value: PublicStorageValue>: DynamicProperty {
         for key in PublicStorageSync<Value.Element>.pendingKeys() {
             let sync: PublicStorageSync<Value.Element> = PublicStorageRegistry.shared.sync(for: PublicStorageCloud(identity: key))
             // The refresh learns the account and schedules the write, which holds the queue until CloudKit confirms it.
-            Task {
-                sync.restore(Data(), for: nil)
-                await sync.refresh(nil)
-            }
+            Task { await sync.refresh(nil) }
         }
     }
 
@@ -125,73 +124,23 @@ public struct PublicStorage<Value: PublicStorageValue>: DynamicProperty {
 
     /// The list `query` reads from the collection `key`.
     private init<Element>(_ key: String, list query: Query) where Value == [Element] {
-        self.init(key, query: query, read: { sync, cached in sync.others(for: query, cached: cached) },
-                  project: { sync, _ in sync.status(of: query) })
+        self.init(key, query: query, read: { sync in sync.others(for: query) }, project: { sync in sync.status(of: query) })
     }
 
     /// The account's own contribution to the collection `key`, read by its name. Set it through `$` to save it, or to
     /// `nil` to delete it.
     public init<Element>(_ key: String) where Value == Element? {
-        self.init(key, query: nil, read: { sync, cached in sync.mine(cached: cached) }, project: { sync, storage in
-            Binding(get: { @MainActor in sync.mine(cached: storage.wrappedValue) }, set: { @MainActor value in
-                sync.submit(value)
-                Self.keep(sync, nil, in: storage)
-            })
+        self.init(key, query: nil, read: { sync in sync.mine() }, project: { sync in
+            Binding(get: { @MainActor in sync.mine() }, set: { @MainActor value in sync.submit(value) })
         })
     }
 
-    private init(_ key: String, query: Query?, read: @escaping @MainActor (PublicStorageSync<Value.Element>, Data) -> Value,
-                 project: @escaping @MainActor (PublicStorageSync<Value.Element>, Binding<Data>) -> Value.Projection) {
-        let cloud = PublicStorageCloud<Value.Element>(identity: key)
-        self.cloud = cloud
+    private init(_ key: String, query: Query?, read: @escaping @MainActor (PublicStorageSync<Value.Element>) -> Value,
+                 project: @escaping @MainActor (PublicStorageSync<Value.Element>) -> Value.Projection) {
+        self.sync = PublicStorageRegistry.shared.sync(for: PublicStorageCloud<Value.Element>(identity: key))
         self.query = query
         self.read = read
         self.project = project
-        _data = SceneStorage(wrappedValue: Data(), "Storage.PublicStorage.\(cloud.storageKey).\(query?.name ?? "mine")")
-    }
-
-    public nonisolated func update() {
-        MainActor.assumeIsolated { updateOnMainActor() }
-    }
-
-    private var sync: PublicStorageSync<Value.Element> {
-        if let current = viewState.sync, current.cloud.storageKey == cloud.storageKey {
-            return current
-        }
-        let current = PublicStorageRegistry.shared.sync(for: cloud)
-        viewState.sync = current
-        return current
-    }
-
-    private func updateOnMainActor() {
-        let (sync, query, storage) = (sync, query, $data)
-        // A new collection or list reads afresh.
-        let key = "\(cloud.storageKey).\(query?.name ?? "mine")"
-        let reload = viewState.key != key || (scenePhase == .active && viewState.phase != .active)
-        viewState.key = key
-        viewState.phase = scenePhase
-        // Only a new key or a return to `.active` has anything to restore or reload.
-        guard reload else { return }
-        Task { @MainActor in
-            guard viewState.key == key else { return }
-            sync.restore(storage.wrappedValue, for: query)
-            await sync.refresh(query)
-            guard viewState.key == key else { return }
-            Self.keep(sync, query, in: storage)
-        }
-    }
-
-    /// Keeps what the view shows in its scene's storage, so it shows at once when the scene returns.
-    private static func keep(_ sync: PublicStorageSync<Value.Element>, _ query: Query?, in storage: Binding<Data>) {
-        if let snapshot = sync.snapshot(for: query), snapshot != storage.wrappedValue {
-            storage.wrappedValue = snapshot
-        }
-    }
-
-    private final class ViewState {
-        var sync: PublicStorageSync<Value.Element>?
-        var key: String?
-        var phase: ScenePhase?
     }
 }
 

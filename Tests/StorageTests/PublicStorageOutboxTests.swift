@@ -34,7 +34,7 @@ struct PublicStorageOutboxTests {
         #expect(PublicStorageSync<Like>.pendingKeys().contains(key), "sendPending() finds the collection by the key its outbox keeps.")
         #expect(!PublicStorageSync<Reaction>.pendingKeys().contains(key), "Another type's collections are not this one's.")
         let relaunched = PublicStorageSync<Like>(cloud: PublicStorageCloud(identity: key))
-        #expect(relaunched.mine(cached: Data()) == Like(emoji: "👍"), "The edit shows at once, before any refresh.")
+        #expect(relaunched.mine() == Like(emoji: "👍"), "The edit shows at once, before any refresh.")
     }
 
     @Test func anAccountsDraftWaitsForTheNextLaunch() throws {
