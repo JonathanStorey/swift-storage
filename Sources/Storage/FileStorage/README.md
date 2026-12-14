@@ -8,6 +8,11 @@ Drive, or that other processes, such as app extensions, read and write.
 - A new value is kept in memory at once and written to disk in the background, so setting it never blocks the caller.
 - Every `@FileStorage` for the same file shares one copy, so every view that shows it updates together.
 - In the locations that another process or iCloud can change, the value reloads when the file changes on disk.
+- `_recent.withLock { $0.append(item) }` changes a value in place without losing a change made at the same time through
+  any `@FileStorage` for the same file.
+- Pass `animation:` to animate changes from disk and through `$`, as with `@UserStorage`.
+- It works in an `@Observable` class marked `@ObservationIgnored`, which hands its observation to `@FileStorage`. It is
+  built on `RefreshableBinding`, whose README explains both.
 
 ## Use in a SwiftUI view
 
@@ -50,7 +55,7 @@ the image's bytes in `cover.png`, and `@FileStorage("README.md") var readme: Str
 `README.md`.
 
 When the file is missing, or its contents can't be decoded as the value's type, the property returns its default value
-(or `nil`). Decoded values are cached by their file contents, so reading an unchanged file again skips the decoder.
+(or `nil`). The decoded value is cached, so the decoder runs only after the file changes.
 
 Each new value replaces the file in place, still atomically, so the file keeps its creation date and only its
 modification date moves. The backing property's `created` and `modified` give when the file was first written and
@@ -180,5 +185,6 @@ let url: URL = FileManager.default.url(for: .documents).appending(path: "Notes/t
 ## Limits
 
 - The whole file is kept in memory, so `@FileStorage` suits settings, documents and images rather than large media.
+- A value that can't be encoded leaves the file as it was, and stops debug builds.
 - Writes happen in the background and their errors are not reported. A value that fails to write stays in memory for
   this launch only.

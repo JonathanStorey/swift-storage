@@ -12,8 +12,8 @@ import Synchronization
 /// functions without being a `DynamicProperty`.
 ///
 /// It caches the value: `get` runs once, and again only after a refresh, so it is a binding to stored values rather
-/// than computed ones. Debug builds still call `get` on every read of an `Equatable` value, and stop when it differs
-/// from the cache, which means a change arrived that no refresh reported.
+/// than computed ones. Until a refresh is added, debug builds still call `get` on every read of an `Equatable` value,
+/// and stop when it differs from the cache, which means the store changed somewhere the wrapper can't hear.
 ///
 /// With only `get` and `set` it is complete for a value that changes only through it and its copies. When the value
 /// can change elsewhere, including through another wrapper for the same value, since each wrapper tracks its own
@@ -157,9 +157,11 @@ public struct RefreshableBinding<Value: Sendable>: Observable, Sendable {
         cache.value.withLock { cached in
             if let cached: Value {
                 #if DEBUG
-                // Debug builds check the cache against the store, to catch a change that no refresh reported, but not
-                // while a write is under way, when the store is briefly ahead of the cache.
-                if let cached = cached as? any Equatable {
+                // Debug builds check the cache against the store, to catch a store that changes elsewhere with no
+                // refresh for it. Once a refresh exists, a store ahead of the cache only means its signal is on the
+                // way, as with a poll or a folder watch, so the check stops. It also skips while a write is under way,
+                // when the store is briefly ahead of the cache.
+                if observers.isEmpty, let cached = cached as? any Equatable {
                     cache.writing.withLockIfAvailable { _ in
                         if !cached.isEqual(to: load()) {
                             assertionFailure("RefreshableBinding's cached value of \(Value.self) is stale: the store changed without a refresh. Add a refresh for that change, such as refresh(every:) for a store with no change signal.")

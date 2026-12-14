@@ -81,8 +81,9 @@ A storage wrapper's store changes only through `set` and the refreshes, so `Refr
 every change the wrapper doesn't make itself. For a store with no change signal, such as the keychain, poll it with
 `refresh(every:)`. A value computed from something else, such as `Date.now`, belongs in a computed property, not here.
 
-Debug builds check that contract: a cached `Equatable` value is compared with `get` on every read, and an assertion
-stops the app when they differ, naming the type.
+Debug builds check that contract until a refresh is added: a cached `Equatable` value is compared with `get` on every
+read, and an assertion stops the app when they differ, naming the type. Once a wrapper has a refresh, a store ahead of
+the cache only means the signal is on its way, as with a poll or a folder watch, so the check stops.
 
 Setting a value equal to the stored one still saves it, but doesn't tell readers, when the value is `Equatable`.
 

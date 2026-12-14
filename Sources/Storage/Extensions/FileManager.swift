@@ -1,5 +1,4 @@
 public import Foundation
-import Observation
 import os
 import Synchronization
 
@@ -134,8 +133,21 @@ extension FileManager {
         }
     }
 
-    /// One file's contents, shared by every caller for the same file, kept in memory after the first read, written in the background, and, when watched, reloaded when the file changes on disk.
-    final class CachedFile: NSObject, NSFilePresenter, Observable, Sendable {
+    /// One file's contents, shared by every caller for the same file, kept in memory after the first read, written in the
+    /// background, and, when watched, reloaded when the file changes on disk. It posts `didChange` when its contents
+    /// change and `didSave` when the file on disk does, with itself as the object.
+    final class CachedFile: NSObject, NSFilePresenter, Sendable {
+
+        /// Posted, on the changing thread, when the contents change, through a write or a reload.
+        static let didChange: Notification.Name = Notification.Name("Storage.CachedFile.didChange")
+
+        /// Posted, in the background, when the file on disk changes, through a write reaching it or a change made there.
+        static let didSave: Notification.Name = Notification.Name("Storage.CachedFile.didSave")
+
+        /// Held for a whole change in place, by every wrapper for the file, so changes through separate wrappers don't
+        /// lose each other.
+        let changing: Mutex<Void> = Mutex(())
+
 
         /// A file's contents in memory, whether they were read from disk yet, and how many writes this process made.
         private struct Contents: Sendable {
@@ -147,10 +159,9 @@ extension FileManager {
         private let isUbiquitous: Bool
         private let isWriting: Mutex<Bool> = Mutex(false)
         private let queue: DispatchQueue = DispatchQueue(label: "Storage.CachedFile", qos: .utility)
-        private let registrar: ObservationRegistrar = ObservationRegistrar()
         private let state: Mutex<Contents> = Mutex(Contents())
         /// Where the file is kept.
-        private let url: URL
+        let url: URL
         private let watcher: Mutex<(any DispatchSourceFileSystemObject)?> = Mutex(nil)
 
         /// Creates the file at the URL, watching its folder when asked and, in iCloud Drive, presenting it, and moving in the local copy kept while iCloud was unavailable.
@@ -173,18 +184,10 @@ extension FileManager {
 
         /// The file's contents, read once from disk and from memory after that, or `nil` when there is no file.
         var contents: Data? {
-            registrar.access(self, keyPath: \.revision)
-            return state.withLock { contents in
+            state.withLock { contents in
                 if !contents.isLoaded { contents = Contents(data: read(), isLoaded: true) }
                 return contents.data
             }
-        }
-
-        /// Where the file is kept, for reading what the disk holds, such as the file's dates, which observers are told
-        /// of each time a write reaches the disk or the file changes there.
-        var savedURL: URL {
-            registrar.access(self, keyPath: \.saved)
-            return url
         }
 
         /// The queue that tells the file of changes made by other processes and by iCloud.
@@ -197,23 +200,15 @@ extension FileManager {
             url
         }
 
-        /// A placeholder property that observers track in place of the contents.
-        private var revision: Void { () }
-
-        /// A placeholder property that observers of the file on disk track, apart from `revision`, so a write reaching
-        /// the disk redraws only what reads the file's metadata.
-        private var saved: Void { () }
-
         /// Reloads the file after another process or iCloud changed it.
         func presentedItemDidChange() {
             queue.async { [self] in reload() }
         }
 
-        /// Keeps the contents in memory and tells observers at once, then writes them to disk in the background, where newer contents replace any still waiting, and `nil` removes the file.
+        /// Keeps the contents in memory and posts `didChange` at once, then writes them to disk in the background, where newer contents replace any still waiting, and `nil` removes the file.
         func write(_ data: Data?) {
-            registrar.withMutation(of: self, keyPath: \.revision) {
-                state.withLock { $0 = Contents(data: data, isLoaded: true, writes: $0.writes + 1) }
-            }
+            state.withLock { $0 = Contents(data: data, isLoaded: true, writes: $0.writes + 1) }
+            NotificationCenter.default.post(name: Self.didChange, object: self)
             let isIdle: Bool = isWriting.withLock { isWriting in
                 defer { isWriting = true }
                 return !isWriting
@@ -250,21 +245,21 @@ extension FileManager {
             #endif
             let data: Data? = read()
             guard data != state.withLock({ $0.data }) else { return }
-            registrar.withMutation(of: self, keyPath: \.revision) {
-                state.withLock { contents in
-                    guard contents.writes == writes else { return }
-                    contents.data = data
-                    contents.isLoaded = true
-                }
+            let isTaken: Bool = state.withLock { contents in
+                guard contents.writes == writes else { return false }
+                contents.data = data
+                contents.isLoaded = true
+                return true
             }
-            registrar.withMutation(of: self, keyPath: \.saved) {}
+            if isTaken { NotificationCenter.default.post(name: Self.didChange, object: self) }
+            NotificationCenter.default.post(name: Self.didSave, object: self)
         }
 
         /// Writes the contents atomically under file coordination, or removes the file for `nil`.
         private func save(_ data: Data?) {
             do {
                 try FileManager.default.write(data, to: url, presenter: self)
-                registrar.withMutation(of: self, keyPath: \.saved) {}
+                NotificationCenter.default.post(name: Self.didSave, object: self)
             } catch {
                 fileStorageLogger.error("Writing \(self.url.lastPathComponent, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
