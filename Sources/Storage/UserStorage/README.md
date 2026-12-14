@@ -24,11 +24,11 @@ struct SettingsView: View {
 - A view redraws when its key changes, whether through `@UserStorage`, `@AppStorage` or `UserDefaults` itself, and not
   when another key changes. Keys with dots work.
 - It works in an `@Observable` class too. Mark the property `@ObservationIgnored`, which hands its observation to
-  `@UserStorage` rather than turning it off. See the `RefreshableBinding` README for why.
+  `@UserStorage` rather than turning it off. See the `Refreshable` README for why.
 - `_recent.withLock { $0.append(item) }` changes a value in place without losing a change made at the same time,
   through any `@UserStorage` in the process. The body must not call `withLock` itself. Writes from `@AppStorage`,
   `UserDefaults` directly or another process aren't covered.
 - Changes made by another process, such as a widget, aren't seen until something in this process writes to user
   defaults.
 
-It is built on `RefreshableBinding`. See its README for how.
+It is built on `Refreshable`. See its README for how.

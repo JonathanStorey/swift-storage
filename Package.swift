@@ -31,7 +31,7 @@ let package = Package(
         .target(
             name: "Storage",
             dependencies: [.product(name: "Versioning", package: "swift-versioning")],
-            exclude: ["FileStorage/README.md", "PublicStorage/README.md", "RefreshableBinding/README.md", "UserStorage/README.md"],
+            exclude: ["FileStorage/README.md", "PublicStorage/README.md", "Refreshable/README.md", "UserStorage/README.md"],
             swiftSettings: swiftSettings
         ),
         .testTarget(

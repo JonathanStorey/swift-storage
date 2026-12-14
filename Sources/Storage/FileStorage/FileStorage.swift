@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// @FileStorage("draft", .iCloud) private var draft: Draft?              // draft.json in iCloud, nil until written
 /// ```
 ///
-/// It is built on two `RefreshableBinding`s, one for the value and one for the file on disk, each refreshed by the file
+/// It is built on two `Refreshable`s, one for the value and one for the file on disk, each refreshed by the file
 /// that every wrapper for the same path shares.
 @propertyWrapper
 public struct FileStorage<Value: Sendable>: Sendable {
@@ -24,10 +24,10 @@ public struct FileStorage<Value: Sendable>: Sendable {
 
     /// The file's URL, whose readers are told each time the file on disk changes, so `url`, `created` and `modified`
     /// stay current.
-    @RefreshableBinding private var saved: URL
+    @Refreshable private var saved: URL
 
     /// The value, decoded once after each change to the file.
-    @RefreshableBinding private var stored: Value
+    @Refreshable private var stored: Value
 
     /// Creates storage for the path in the format the coders give, where a path without an extension gets the default extension, stopping on a path that could leave the location, and stopping debug builds on a path without an extension when there is no default one.
     private init(wrappedValue: Value, path: String, location: Location, animation: Animation?, defaultExtension: String?, decode: @escaping @Sendable (Data) throws -> Value, encode: @escaping @Sendable (Value) throws -> Data) {
@@ -36,9 +36,9 @@ public struct FileStorage<Value: Sendable>: Sendable {
         if defaultExtension == nil, !path.hasPathExtension { assertionFailure("The FileStorage path \"\(path)\" needs an extension, since \(Value.self)'s content type has no preferred one.") }
         let file: FileManager.CachedFile = location.file(defaultExtension.map { path.withPathExtension($0) } ?? path)
         self.file = file
-        _saved = RefreshableBinding(get: { file.url }, set: { _ in })
+        _saved = Refreshable(get: { file.url }, set: { _ in })
         _saved.refresh(on: FileManager.CachedFile.didSave, object: file)
-        _stored = RefreshableBinding(get: {
+        _stored = Refreshable(get: {
             guard let data: Data = file.contents else { return wrappedValue }
             return (try? decode(data)) ?? wrappedValue
         }, set: { newValue in

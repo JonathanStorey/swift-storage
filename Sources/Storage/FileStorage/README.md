@@ -12,7 +12,7 @@ Drive, or that other processes, such as app extensions, read and write.
   any `@FileStorage` for the same file.
 - Pass `animation:` to animate changes from disk and through `$`, as with `@UserStorage`.
 - It works in an `@Observable` class marked `@ObservationIgnored`, which hands its observation to `@FileStorage`. It is
-  built on `RefreshableBinding`, whose README explains both.
+  built on `Refreshable`, whose README explains both.
 
 ## Use in a SwiftUI view
 
